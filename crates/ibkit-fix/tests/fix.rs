@@ -734,7 +734,7 @@ fn order_types_use_ib_codes() {
             "PEG BEST",
             Order {
                 min_compete_size: 100,
-                compete_against_best_offset: f64::INFINITY,
+                compete_against_best_offset: Some(ibkit_tws::types::CompeteOffset::UpToMid),
                 ..base.clone()
             },
             &[(40, "E2M"), (8411, "100"), (8412, "UpToMid")],
@@ -1139,7 +1139,7 @@ fn multileg_orders_follow_ibs_leg_block() {
         )
         .unwrap_err()
         .to_string()
-        .contains("ref_alloc_id")
+        .contains("names no allocation to change")
     );
 }
 
@@ -1192,16 +1192,16 @@ fn typed_views_read_ib_messages() {
         .push(207, "ALL");
     let b = Bulletin::from_message(&b).unwrap();
     assert_eq!(
-        (b.urgency.as_str(), b.daily_new_id.as_str()),
-        ("1", "42805703")
+        (b.urgency, b.daily_new_id.as_str()),
+        (ib::Urgency::Flash, "42805703")
     );
 
     let mut p = Message::new("P");
     p.push(70, "ptaorder#99").push(75, "20240624").push(87, 3);
     let ack = AllocationAck::from_message(&p).unwrap();
     assert_eq!(
-        (ack.alloc_id.as_str(), ack.status_name()),
-        ("ptaorder#99", "Received")
+        (ack.alloc_id.as_str(), ack.status()),
+        ("ptaorder#99", ib::AllocStatus::Received)
     );
 
     let mut r = Message::new("9");
@@ -1337,7 +1337,7 @@ fn extras_bench_pair_auction_and_exercise_follow_ib_tags() {
     };
     let missing = new_order_single("F1", &es, &fut).unwrap_err();
     assert!(
-        missing.to_string().contains("sender_location_id"),
+        missing.to_string().contains("sender location id"),
         "{missing}"
     );
     let extras = OrderExtras {

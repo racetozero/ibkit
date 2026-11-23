@@ -7,7 +7,7 @@ import datetime as dt
 import math
 
 import pytest
-from ibkit import (
+from ibkit.compat.ib_async import (
     IB,
     BarDataList,
     Contract,
@@ -153,7 +153,7 @@ def test_request_errors_raise_when_configured(tws):
     ib.RaiseRequestErrors = True
     ib.RequestTimeout = 5
     ib.connect('127.0.0.1', tws.port, clientId=1)
-    from ibkit import RequestError
+    from ibkit.compat.ib_async import RequestError
 
     with pytest.raises(RequestError) as info:
         ib.reqContractDetails(Stock('XYZ', 'SMART', 'USD'))

@@ -4,11 +4,7 @@
   "properties": {
     "credentials": {
       "type": "object",
-      "required": [
-        "existingSecret",
-        "usernameKey",
-        "passwordKey"
-      ],
+      "required": ["existingSecret", "usernameKey", "passwordKey"],
       "properties": {
         "existingSecret": {
           "type": "string",
@@ -31,10 +27,7 @@
       "type": "object",
       "properties": {
         "tradingMode": {
-          "enum": [
-            "paper",
-            "live"
-          ]
+          "enum": ["paper", "live"]
         },
         "apiPort": {
           "type": "integer",
@@ -47,18 +40,10 @@
           "maximum": 65535
         },
         "incomingConnection": {
-          "enum": [
-            "manual",
-            "accept",
-            "reject"
-          ]
+          "enum": ["manual", "accept", "reject"]
         },
         "region": {
-          "enum": [
-            "america",
-            "europe",
-            "asia"
-          ]
+          "enum": ["america", "europe", "asia"]
         },
         "autoRecover": {
           "type": "boolean"
@@ -102,10 +87,7 @@
           "type": "boolean"
         },
         "existingSession": {
-          "enum": [
-            "refuse",
-            "takeover"
-          ]
+          "enum": ["refuse", "takeover"]
         },
         "restartTime": {
           "type": "string",
@@ -149,18 +131,12 @@
           "type": "boolean"
         },
         "javaHeapMb": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": ["integer", "null"],
           "minimum": 256,
           "maximum": 65536
         },
         "masterClientId": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": ["integer", "null"],
           "minimum": 0
         },
         "recoveryMaxDelaySeconds": {

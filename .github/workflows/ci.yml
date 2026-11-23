@@ -40,6 +40,9 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
+      # The Web API generators of the bindings run ruff through uvx.
+      - uses: astral-sh/setup-uv@v6
+        if: runner.os == 'Linux'
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -62,9 +65,15 @@ jobs:
         run: |
           cargo run -q -p ibkit --example dump_defaults > target/defaults.json
           python3 scripts/gen_python_types.py target/defaults.json
-          python3 scripts/gen_node_client.py
+          uv run --no-project python crates/ibkit-node/scripts/gen_tws_models.py
+          uv run --no-project python crates/ibkit-py/scripts/gen_tws_models.py target/defaults.json
           python3 scripts/gen_gateway_types.py
-          git diff --exit-code crates/ibkit-py/python/ibkit/_types.py crates/ibkit-py/python/ibkit/_gateway_types.py crates/ibkit-node/ts/types.ts crates/ibkit-node/ts/client_requests.ts crates/ibkit-node/ts/gateway_types.ts
+          uv run --no-project python crates/ibkit-py/scripts/gen_web.py
+          uv run --no-project python crates/ibkit-node/scripts/gen_web.py
+          git diff --exit-code crates/ibkit-py/python/ibkit/compat/ib_async/_types.py crates/ibkit-py/python/ibkit/_gateway_types.py crates/ibkit-node/ts/types.ts crates/ibkit-node/ts/gateway_types.ts crates/ibkit-node/ts/tws_models.ts crates/ibkit-py/python/ibkit/models.py crates/ibkit-py/src/web_api.rs crates/ibkit-py/python/ibkit/web/models.py crates/ibkit-py/python/ibkit/web/_api.py crates/ibkit-py/tests/test_web_table.py crates/ibkit-node/src/web_api.rs crates/ibkit-node/ts/web/api.ts crates/ibkit-node/ts/web/models.ts crates/ibkit-node/ts/web/schema.ts crates/ibkit-node/test/web_table.test.ts
+      - name: Every official TWS, Web API and FIX feature is in Rust, Python and TypeScript
+        if: runner.os == 'Linux'
+        run: python3 scripts/check_api_map.py
 
   gateway:
     strategy:

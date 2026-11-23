@@ -1,7 +1,7 @@
 //! Order tracking (ib_async `Trade` and `OrderStatus`).
 
 use crate::objects::{Fill, TradeLogEntry};
-use ibkit_tws::types::{Contract, Order};
+use ibkit_tws::types::{Contract, Order, OrderState};
 use serde::{Deserialize, Serialize};
 
 /// Order status strings sent by TWS.
@@ -61,6 +61,10 @@ pub struct Trade {
     pub fills: Vec<Fill>,
     pub log: Vec<TradeLogEntry>,
     pub advanced_error: String,
+    /// The state of the latest openOrder message: commission and margin
+    /// estimates, completed time, rejection reasons. ib_async does not keep it.
+    #[serde(skip)]
+    pub order_state: Option<OrderState>,
 }
 
 impl Trade {

@@ -3,7 +3,7 @@ requires = ["maturin>=1.14,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "ibkit"
+name = "ibkit-sdk"
 requires-python = ">=3.11"
 description = "Interactive Brokers TWS API, Web API and FIX client with a Rust core; a drop-in style replacement for ib_async and ib_insync"
 readme = "README.md"

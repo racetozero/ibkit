@@ -4,8 +4,13 @@ exclude: |
   (?x)^(
     charts/[^/]+/templates/.*|
     crates/ibkit-gateway/openapi\.json|
-    crates/ibkit-node/ts/(types|client_requests|gateway_types)\.ts|
-    crates/ibkit-py/python/ibkit/(_types\.py|_gateway_types\.py|_ibkit\.pyi)
+    crates/ibkit-node/ts/(types|gateway_types|tws_models|web/api|web/models|web/schema)\.ts|
+    crates/ibkit-node/src/web_api\.rs|
+    crates/ibkit-node/test/web_table\.test\.ts|
+    crates/ibkit-web/src/api/generated/.*|
+    crates/ibkit-py/python/ibkit/(compat/ib_async/_types\.py|_gateway_types\.py|_ibkit\.pyi|web/models\.py|web/_api\.py)|
+    crates/ibkit-py/src/web_api\.rs|
+    crates/ibkit-py/tests/test_web_table\.py
   )$
 
 repos:

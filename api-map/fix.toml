@@ -1,0 +1,882 @@
+# Where each message type and IB-specific feature of IB's FIX interface (IBKR
+# FIX Implementation Manual, Revision 2025-001) is in ibkit's API.
+# `scripts/check_api_map.py` checks that every `api` row exists in Rust
+# (`crates/ibkit-fix/src`, plus the shared `Contract` and `Order` types in
+# `crates/ibkit-tws/src/types.rs`), in Python and in TypeScript.
+#
+# status:
+#   api          part of the new API: `target = "Type::member"`, where the
+#                member is a method, a struct field or an enum variant.
+#                Python uses the same names (handle types also as
+#                `Async<Type>`); TypeScript uses camelCase. `Connect::option`
+#                is a keyword of the FIX `connect` in Python and a field of
+#                the FIX `ConnectOptions` in TypeScript.
+#   internal     ibkit sends or handles it for you; `note` says when.
+#   unsupported  not offered; `note` says why.
+
+# ---- session ----------------------------------------------------------------
+
+[[fix]]
+official = "35=A Logon"
+status = "internal"
+note = "Client::connect sends it and waits for IB's reply; Connect::reconnect logs on again after a drop."
+
+[[fix]]
+official = "35=0 Heartbeat"
+status = "internal"
+note = "Sent when the session is quiet for one heartbeat interval, and in answer to a TestRequest."
+
+[[fix]]
+official = "35=1 TestRequest"
+status = "internal"
+note = "Sent when IB is silent; the session ends when IB does not answer."
+
+[[fix]]
+official = "35=2 ResendRequest"
+status = "internal"
+note = "Sent on a sequence gap; IB's requests are answered from the store, with gap fills for session messages."
+
+[[fix]]
+official = "35=3 Reject"
+status = "internal"
+note = "Sent for messages that break session rules (CompIDs, SendingTime); IB's rejects are logged with tracing."
+
+[[fix]]
+official = "35=4 SequenceReset"
+status = "internal"
+note = "Gap fills are sent in resends; IB's resets move the expected number (never down)."
+
+[[fix]]
+official = "35=5 Logout"
+status = "internal"
+note = "Client::close, or dropping the last Client, sends it."
+
+[[fix]]
+official = "tag 49/56 SenderCompID and TargetCompID"
+status = "api"
+target = "Connect::sender_comp_id"
+note = "Connect::target_comp_id sets 56 (default IB)."
+
+[[fix]]
+official = "tag 50/57 SenderSubID and TargetSubID"
+status = "api"
+target = "Connect::sender_sub_id"
+note = "Connect::target_sub_id sets 57."
+
+[[fix]]
+official = "tag 115/116 OnBehalfOfCompID and OnBehalfOfSubID"
+status = "api"
+target = "Connect::on_behalf_of"
+
+[[fix]]
+official = "tag 108 HeartBtInt"
+status = "api"
+target = "Connect::heartbeat"
+
+[[fix]]
+official = "tag 141 ResetSeqNumFlag"
+status = "api"
+target = "Connect::reset_on_logon"
+
+[[fix]]
+official = "Sequence number persistence"
+status = "api"
+target = "Connect::store"
+note = "Sequence numbers and sent messages in a file; without it they live in memory for the life of the client."
+
+[[fix]]
+official = "tag 34 MsgSeqNum limit 999999"
+status = "internal"
+note = "A warning is logged at the limit; agree a daily or weekly reset with IB or use Connect::reset_on_logon."
+
+[[fix]]
+official = "Message recovery after a disconnect"
+status = "api"
+target = "Connect::reconnect"
+note = "Trades keep their state; the resend of missed reports updates them."
+
+[[fix]]
+official = "FIXCOMP message compression"
+status = "api"
+target = "Connect::compression"
+note = "Incoming FIXCOMP blocks are always inflated."
+
+[[fix]]
+official = "TLS link (IB Gateway client, stunnel)"
+status = "api"
+target = "Connect::tls"
+
+# ---- application messages -----------------------------------------------------
+
+[[fix]]
+official = "35=D NewOrderSingle"
+status = "api"
+target = "Orders::place"
+
+[[fix]]
+official = "35=D NewOrderSingle with IB tags that have no TWS Order field"
+status = "api"
+target = "Orders::place_with"
+
+[[fix]]
+official = "35=G OrderCancelReplaceRequest"
+status = "api"
+target = "Trade::modify"
+note = "A new ClOrdID with OrigClOrdID the last accepted one; Trade::cl_ord_ids is the chain."
+
+[[fix]]
+official = "35=F OrderCancelRequest"
+status = "api"
+target = "Trade::cancel"
+
+[[fix]]
+official = "35=9 OrderCancelReject"
+status = "api"
+target = "Error::CancelRejected"
+note = "The error of the Trade::modify or Trade::cancel call that IB refused."
+
+[[fix]]
+official = "35=H OrderStatusRequest for all open orders (ClOrdID *)"
+status = "api"
+target = "Orders::status"
+
+[[fix]]
+official = "35=H OrderStatusRequest for one order"
+status = "api"
+target = "Trade::refresh"
+
+[[fix]]
+official = "35=AB NewOrderMultileg"
+status = "api"
+target = "Orders::place_combo"
+
+[[fix]]
+official = "35=AC MultilegCancelReplace"
+status = "api"
+target = "Trade::modify"
+note = "A combo Trade sends AC; IB changes only quantity and price."
+
+[[fix]]
+official = "35=8 ExecutionReport"
+status = "api"
+target = "Trade::updates"
+note = "Status, fills and quantities of a Trade; Trade::reports has the reports themselves."
+
+[[fix]]
+official = "35=8 ExecutionReport of orders this client did not place"
+status = "api"
+target = "Client::reports"
+note = "Orders from TWS or an earlier process, liquidations, and drop-copy sessions."
+
+[[fix]]
+official = "35=B News/Bulletin (148, 6143, 61, 207)"
+status = "api"
+target = "Client::bulletins"
+
+[[fix]]
+official = "35=J AllocationInstruction (new)"
+status = "api"
+target = "Allocations::send"
+
+[[fix]]
+official = "35=J AllocationInstruction (replace)"
+status = "api"
+target = "Allocations::replace"
+
+[[fix]]
+official = "35=J AllocationInstruction (cancel)"
+status = "api"
+target = "Allocations::cancel"
+
+[[fix]]
+official = "35=P AllocationAck"
+status = "api"
+target = "Allocations::acks"
+note = "Allocations::send returns the first ack; the accept or reject after the deadline comes on this stream."
+
+[[fix]]
+official = "tag 87 AllocStatus"
+status = "api"
+target = "AllocationAck::status"
+
+[[fix]]
+official = "35=q OrderMassCancelRequest"
+status = "unsupported"
+note = "IB's FIX engine has no mass cancel and rejects message types it does not list; cancel each Trade from Orders::status."
+
+[[fix]]
+official = "Any other application message"
+status = "api"
+target = "Client::send"
+note = "Client::messages streams every application message IB sends."
+
+[[fix]]
+official = "Drop copy session (RTTR, RTTR Plus)"
+status = "api"
+target = "Client::reports"
+note = "A drop-copy session is a normal logon; its reports come on Client::reports."
+
+[[fix]]
+official = "Simultaneous FIX and TWS access"
+status = "api"
+target = "Orders::status"
+note = "Changes made in TWS to this client's orders update their Trades; other orders show in Orders::status and Client::reports."
+
+# ---- instruments ----------------------------------------------------------------
+
+[[fix]]
+official = "Stock definition (55, 48/22 CUSIP ISIN FIGI)"
+status = "api"
+target = "Contract::sec_id"
+note = "With Contract::sec_id_type; symbol and exchanges as in TWS."
+
+[[fix]]
+official = "tag 65 SymbolSfx"
+status = "api"
+target = "Extras::symbol_suffix"
+note = "Only for sessions that IB sets up for a separate suffix; the default is a space in the symbol."
+
+[[fix]]
+official = "Derivative definition (6035 local symbol, 6058 trading class, 200/205/201/202/231)"
+status = "api"
+target = "Contract::local_symbol"
+note = "Or Contract::trading_class with expiry, right, strike and multiplier."
+
+[[fix]]
+official = "tag 6008 ContractID"
+status = "api"
+target = "Contract::con_id"
+
+[[fix]]
+official = "Foreign exchange (CASH on IDEALPRO)"
+status = "api"
+target = "Contract::sec_type"
+
+[[fix]]
+official = "tag 6707 IsFXConv (currency conversion)"
+status = "api"
+target = "Extras::fx_conversion"
+
+[[fix]]
+official = "Fixed income by ISIN, tag 6882 UseNetPrice"
+status = "api"
+target = "Extras::use_net_price"
+note = "Bonds need Contract::sec_id_type ISIN; the builder checks it."
+
+[[fix]]
+official = "Spot (CMDTY), CFD and mutual fund (FUND on FUNDSERV) definitions"
+status = "api"
+target = "Contract::sec_type"
+note = "Mutual funds take Order::cash_qty and a market order."
+
+[[fix]]
+official = "Cryptocurrency (CRYPTO on PAXOS, 59=p minutes)"
+status = "api"
+target = "Order::tif"
+note = "MINUTES maps to 59=p; IB takes no algos on crypto."
+
+[[fix]]
+official = "IBUSOPT destination for US options"
+status = "api"
+target = "Contract::exchange"
+note = "Set the exchange to IBUSOPT."
+
+# ---- order types ----------------------------------------------------------------
+
+[[fix]]
+official = "40=1 Market"
+status = "api"
+target = "Order::market"
+
+[[fix]]
+official = "40=2 Limit"
+status = "api"
+target = "Order::limit"
+
+[[fix]]
+official = "40=3 Stop"
+status = "api"
+target = "Order::stop"
+
+[[fix]]
+official = "40=4 Stop limit"
+status = "api"
+target = "Order::stop_limit"
+
+[[fix]]
+official = "40=5 Market on close"
+status = "api"
+target = "Order::market_on_close"
+
+[[fix]]
+official = "40=B Limit on close"
+status = "api"
+target = "Order::limit_on_close"
+
+[[fix]]
+official = "40=J Market if touched"
+status = "api"
+target = "Order::market_if_touched"
+
+[[fix]]
+official = "40=LT Limit if touched"
+status = "api"
+target = "Order::limit_if_touched"
+
+[[fix]]
+official = "40=P 18=R Relative (primary peg)"
+status = "api"
+target = "Order::relative"
+
+[[fix]]
+official = "40=P 18=P Market peg"
+status = "api"
+target = "Order::market_peg"
+
+[[fix]]
+official = "40=P 18=M Midpoint peg"
+status = "api"
+target = "Order::midpoint_peg"
+
+[[fix]]
+official = "40=PSVR Passive relative"
+status = "api"
+target = "Order::passive_relative"
+
+[[fix]]
+official = "40=E2M Peg to best (8032, 8411, 8412, 8403, 8404)"
+status = "api"
+target = "Order::peg_to_best"
+
+[[fix]]
+official = "40=PB Pegged to benchmark (6580, 6938, 6939)"
+status = "api"
+target = "Order::peg_to_benchmark"
+
+[[fix]]
+official = "40=P 18=s Pegged to stock (6151 to 6154, 6271)"
+status = "api"
+target = "Order::peg_to_stock"
+
+[[fix]]
+official = "40=P 18=a Trailing stop (211, 6268)"
+status = "api"
+target = "Order::trailing_stop"
+
+[[fix]]
+official = "40=TSL Trailing stop limit (6370)"
+status = "api"
+target = "Order::trailing_stop_limit"
+
+[[fix]]
+official = "40=SMKT Snap to market"
+status = "api"
+target = "Order::snap_to_market"
+
+[[fix]]
+official = "40=SMID Snap to midpoint"
+status = "api"
+target = "Order::snap_to_midpoint"
+
+[[fix]]
+official = "40=MIDPX MidPrice"
+status = "api"
+target = "Order::midprice"
+
+[[fix]]
+official = "Volatility order (9816, 6275, 6279, 6280, 6290)"
+status = "api"
+target = "Order::volatility"
+
+[[fix]]
+official = "tag 6458/6459 DividendSchedule and InterestSchedule"
+status = "api"
+target = "Extras::dividend_schedule"
+note = "Extras::interest_schedule is 6459."
+
+[[fix]]
+official = "tag 6467/6468 VolatCapPercentage and VolatCapTicks"
+status = "api"
+target = "Extras::volatility_cap_percent"
+note = "Extras::volatility_cap_ticks is 6468."
+
+[[fix]]
+official = "tag 6460 IsDeltaHedge"
+status = "api"
+target = "Extras::delta_hedge"
+note = "With Extras::parent set to the volatility order."
+
+[[fix]]
+official = "tag 152 CashOrderQty (cash quantity, mutual funds, crypto)"
+status = "api"
+target = "Order::cash_qty"
+
+[[fix]]
+official = "Fractional quantities (38 with 4 decimals)"
+status = "api"
+target = "Order::total_quantity"
+
+# ---- order features ---------------------------------------------------------------
+
+[[fix]]
+official = "Hidden order (111=0)"
+status = "api"
+target = "Order::hidden"
+
+[[fix]]
+official = "Iceberg order (111)"
+status = "api"
+target = "Order::display_size"
+
+[[fix]]
+official = "Discretionary order (388, 389)"
+status = "api"
+target = "Order::discretionary_amt"
+
+[[fix]]
+official = "One cancels all (583 IBOCAGROUP, 6209)"
+status = "api"
+target = "Order::oca"
+
+[[fix]]
+official = "Auto stop and bracket orders (6107 ParentClientID)"
+status = "api"
+target = "Extras::parent"
+
+[[fix]]
+official = "Price improvement auction (6173 DiscretionaryType)"
+status = "api"
+target = "Order::auction"
+
+[[fix]]
+official = "Conditional orders (6136, 6128, 6579, 6123 to 6127, 6137, 6222, 6223, 6245, 6246, 6263)"
+status = "api"
+target = "Order::conditions"
+
+[[fix]]
+official = "Conditions by symbol (6165 to 6170, 6217, 6218)"
+status = "unsupported"
+note = "ibkit names the condition contract by conId (6123), which IB also takes; find the conId with the TWS or Web API."
+
+[[fix]]
+official = "Adjustable stops (6257 to 6262, 6269)"
+status = "api"
+target = "Order::adjustable_stop"
+note = "One barrier, as TWS has; IB also takes several."
+
+[[fix]]
+official = "tag 6115 TriggerMethod"
+status = "api"
+target = "Order::trigger"
+
+[[fix]]
+official = "ISE facilitation and solicitation (6281 to 6286, 6390)"
+status = "api"
+target = "Extras::facilitation"
+
+[[fix]]
+official = "ISE spread cross legs (6396, 6401)"
+status = "api"
+target = "Leg::cross"
+
+[[fix]]
+official = "Pair trades (6665, 6666)"
+status = "api"
+target = "Order::pair_trade"
+note = "With Extras::parent."
+
+[[fix]]
+official = "Option exercise and lapse (6809, 8012)"
+status = "api"
+target = "Orders::exercise"
+
+[[fix]]
+official = "tag 8339 PriceMgmtAlgo"
+status = "api"
+target = "Order::use_price_mgmt_algo"
+
+[[fix]]
+official = "MiFIR decision maker and executor (8237, 8243, 8254, 8255)"
+status = "api"
+target = "Order::mifir"
+
+[[fix]]
+official = "ATS reroute to SMART (8405 with 6287)"
+status = "api"
+target = "Order::ats_reroute"
+
+[[fix]]
+official = "tag 6287 NotHeld"
+status = "api"
+target = "Order::not_held"
+
+[[fix]]
+official = "tag 6102 SweepToFill"
+status = "api"
+target = "Order::sweep_to_fill"
+
+[[fix]]
+official = "tag 6737 ImbalanceOnly"
+status = "api"
+target = "Order::imbalance_only"
+
+[[fix]]
+official = "tag 8534 IncludeOvernight"
+status = "api"
+target = "Order::include_overnight"
+
+[[fix]]
+official = "tag 8415 MinTradeQty"
+status = "api"
+target = "Order::min_trade_qty"
+
+[[fix]]
+official = "tag 110 MinQty"
+status = "api"
+target = "Order::min_qty"
+
+[[fix]]
+official = "tag 6010 OrderReference"
+status = "api"
+target = "Order::order_ref"
+
+[[fix]]
+official = "Good till and good after (432, 126, 168)"
+status = "api"
+target = "Order::good_till_date"
+note = "Order::good_after_time is 168; times are converted to UTC."
+
+[[fix]]
+official = "tag 59 TimeInForce"
+status = "api"
+target = "Order::tif"
+
+[[fix]]
+official = "tag 6205 ForceOnlyRTH"
+status = "api"
+target = "Order::outside_rth"
+note = "Sent unless outside_rth is set; always sent with algos."
+
+[[fix]]
+official = "tag 6524 AllowPreOpen4RTH"
+status = "api"
+target = "Order::allow_pre_open"
+
+[[fix]]
+official = "tag 6436 DeactivateOnClose"
+status = "api"
+target = "Extras::deactivate_on_close"
+
+[[fix]]
+official = "tag 6521 Deactivate (pause and resume)"
+status = "api"
+target = "Trade::pause"
+note = "Trade::resume sends 6521=0."
+
+[[fix]]
+official = "tag 6091 WhatIf"
+status = "api"
+target = "Orders::preview"
+
+[[fix]]
+official = "What-if margin and commission fields (6092 to 6094, 6826 to 6828, 8130, 6378 to 6381, 6552, 6065, 6361)"
+status = "api"
+target = "WhatIf::init_margin"
+note = "The other fields of WhatIf hold the rest."
+
+[[fix]]
+official = "tag 6406 StagedOrder"
+status = "api"
+target = "Extras::staged"
+
+[[fix]]
+official = "tag 6595 NoDarkPools"
+status = "api"
+target = "Extras::no_dark_pools"
+
+[[fix]]
+official = "tag 6559 SmartStrategy"
+status = "api"
+target = "Extras::smart_strategy"
+
+[[fix]]
+official = "HKEX investor id (8429, 8431)"
+status = "api"
+target = "Extras::hkidr"
+
+[[fix]]
+official = "tag 8229 AdvRejectSuppressIds"
+status = "api"
+target = "Extras::close_odd_lot"
+note = "CLOSEODD is the one value IB lists."
+
+[[fix]]
+official = "tag 6636 ProfessionalCustomer"
+status = "api"
+target = "Order::professional_customer"
+
+[[fix]]
+official = "tag 6207 CustAccount"
+status = "api"
+target = "Order::customer_account"
+
+[[fix]]
+official = "Order capacity (204 CustomerOrFirm)"
+status = "api"
+target = "Order::origin"
+
+[[fix]]
+official = "tag 47 Rule80A"
+status = "api"
+target = "Order::rule80_a"
+
+[[fix]]
+official = "tag 6122 OptionAcct"
+status = "api"
+target = "Extras::capacity"
+
+[[fix]]
+official = "tag 6037 OptionOrigin"
+status = "unsupported"
+note = "IB lists it only as a field a modify must repeat; give the capacity with Order::origin or Extras::capacity."
+
+[[fix]]
+official = "tag 77 OpenClose"
+status = "api"
+target = "Order::open_close"
+
+[[fix]]
+official = "Execution-only clearing (439 ClearingFirm, 440 ClearingAccount)"
+status = "api"
+target = "Order::settling_firm"
+note = "Order::clearing_account is 440."
+
+[[fix]]
+official = "CME ManualOrderIndicator and ExtOperator (1028, 8089)"
+status = "api"
+target = "Order::cme"
+
+[[fix]]
+official = "tag 142 SenderLocationID"
+status = "api"
+target = "Connect::sender_location_id"
+note = "Extras::sender_location_id overrides it per order."
+
+[[fix]]
+official = "Pre-trade allocations (78, 79, 80)"
+status = "api"
+target = "Extras::allocations"
+
+[[fix]]
+official = "tag 6806 DisableFACloseFirst"
+status = "api"
+target = "Extras::disable_fa_close_first"
+
+[[fix]]
+official = "tag 6240 StrictPerAcctAlloc"
+status = "api"
+target = "Extras::strict_per_account_allocation"
+
+[[fix]]
+official = "Short sale locate (54=5, 114, 5700, 6086)"
+status = "api"
+target = "Order::short_sale"
+
+[[fix]]
+official = "Short exempt (54=6, 1688 ShortSaleExemptionReason)"
+status = "api"
+target = "ShortSale::Exempt"
+
+[[fix]]
+official = "tag 6236 ShortSellAvailability"
+status = "api"
+target = "ExecutionReport::short_sell_availability"
+note = "A Trade waiting for a locate is PreSubmitted."
+
+# ---- algos --------------------------------------------------------------------
+
+[[fix]]
+official = "Algo VWAP (847=Vwap)"
+status = "api"
+target = "Algo::Vwap"
+note = "Applied with Order::algo; stocks and futures."
+
+[[fix]]
+official = "Algo Percentage of Volume (847=PctVol)"
+status = "api"
+target = "Algo::PctVol"
+
+[[fix]]
+official = "Algo Arrival Price (847=ArrivalPx)"
+status = "api"
+target = "Algo::ArrivalPx"
+
+[[fix]]
+official = "Algo TWAP (847=Twap)"
+status = "api"
+target = "Algo::Twap"
+
+[[fix]]
+official = "Algo Dark Ice (847=DarkIce)"
+status = "api"
+target = "Algo::DarkIce"
+
+[[fix]]
+official = "Algo Accumulate/Distribute (847=AD)"
+status = "api"
+target = "Algo::AccumulateDistribute"
+
+[[fix]]
+official = "Algo Adaptive (847=Adaptive)"
+status = "api"
+target = "Algo::Adaptive"
+
+[[fix]]
+official = "Algo Close Price (847=ClosePx)"
+status = "api"
+target = "Algo::ClosePx"
+
+[[fix]]
+official = "Algo Minimize Impact, options (847=MinImpact)"
+status = "api"
+target = "Algo::MinImpact"
+
+[[fix]]
+official = "Algo Balance Impact and Risk, options (847=BalanceImpactRisk)"
+status = "api"
+target = "Algo::BalanceImpactRisk"
+
+[[fix]]
+official = "Algo parameters (849, 8700 to 8708, 8712 to 8720, 8762)"
+status = "api"
+target = "Order::algo"
+note = "Each Algo variant has the parameters IB takes for that family; times are converted to UTC."
+
+# ---- multileg -------------------------------------------------------------------
+
+[[fix]]
+official = "Multileg leg side and short stock legs (624=5, 6215, 6216, 6086)"
+status = "api"
+target = "Leg::short_sale"
+
+[[fix]]
+official = "Multileg short exempt leg (624=6, 1689)"
+status = "api"
+target = "Leg::short_sale"
+note = "ShortSale::Exempt on the leg."
+
+[[fix]]
+official = "tag 6680 LegClearingFirm"
+status = "api"
+target = "Leg::clearing_firm"
+
+[[fix]]
+official = "tag 6248 SmartComboGuarantee"
+status = "api"
+target = "Order::non_guaranteed"
+
+[[fix]]
+official = "Multileg execution reports (442, 654, 6013)"
+status = "api"
+target = "Fill::leg"
+note = "Leg reports add fills, not combo quantity; IB must send combo-level reports too."
+
+# ---- execution reports ------------------------------------------------------------
+
+[[fix]]
+official = "tag 39 OrdStatus"
+status = "api"
+target = "Trade::status"
+note = "Mapped to TradeStatus; 39=8 is Cancelled and Trade::done fails with Error::OrderRejected."
+
+[[fix]]
+official = "tag 103 OrdRejReason and 58 Text of a reject"
+status = "api"
+target = "Error::OrderRejected"
+
+[[fix]]
+official = "Trade bust (20=1, 19 ExecRefID)"
+status = "api"
+target = "TradeUpdate::Busted"
+
+[[fix]]
+official = "Trade restatement (20=2, 378 ExecRestatementReason)"
+status = "api"
+target = "TradeUpdate::Corrected"
+
+[[fix]]
+official = "Liquidation trades (6959)"
+status = "api"
+target = "ExecutionReport::liquidation"
+
+[[fix]]
+official = "tag 8093 OrphanTradeType"
+status = "api"
+target = "ExecutionReport::orphan_trade_type"
+
+[[fix]]
+official = "tag 636 WorkingIndicator"
+status = "api"
+target = "ExecutionReport::working_indicator"
+note = "A Trade that is not working yet is PreSubmitted."
+
+[[fix]]
+official = "tag 6596 GTCExpireTime"
+status = "api"
+target = "ExecutionReport::gtc_expire_time"
+
+[[fix]]
+official = "tag 6273 PipExchanges"
+status = "api"
+target = "ExecutionReport::pip_exchanges"
+
+[[fix]]
+official = "tag 6568 ExchangeExecID"
+status = "api"
+target = "ExecutionReport::exchange_exec_id"
+
+[[fix]]
+official = "tag 851 LastLiquidityInd"
+status = "api"
+target = "ExecutionReport::last_liquidity_ind"
+
+[[fix]]
+official = "tag 6004 Exchange"
+status = "api"
+target = "ExecutionReport::exchange"
+
+[[fix]]
+official = "tag 30 LastMkt (clearing house of an exercise)"
+status = "api"
+target = "Fill::market"
+
+[[fix]]
+official = "tag 64 SettleDate (FX)"
+status = "api"
+target = "ExecutionReport::settle_date"
+
+[[fix]]
+official = "tag 97 PossResend"
+status = "api"
+target = "ExecutionReport::poss_resend"
+note = "Fills are keyed by ExecID, so a report that IB sends again adds no fill."
+
+[[fix]]
+official = "tag 6009 ConQPath"
+status = "unsupported"
+note = "IB does not send it on most sessions and gives no format for it; Client::messages has it raw."
+
+[[fix]]
+official = "tags 6075 to 6077 IssueDate, BDSymbol, BDFlag"
+status = "unsupported"
+note = "The manual lists the names only, with no meaning or values to implement."
+
+[[fix]]
+official = "tag 63 SettlmntTyp"
+status = "internal"
+note = "IB takes only regular settlement, which is the default when the tag is absent; ibkit never sends it."
+
+[[fix]]
+official = "FIX 4.3 session and tags (8=FIX.4.3, 461, 528, 529, 541, parties 447/448/452/523)"
+status = "unsupported"
+note = "ibkit speaks FIX 4.2, the version IB prefers, and sends 167, 204, 47, 6122, 200/205, 439 and 440 in their place; IB's own leg block (555 to 654) is supported."

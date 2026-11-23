@@ -106,6 +106,56 @@ pub struct ConnectOptions {
     /// Throttle: at most this many requests per `requests_interval`; 0 disables.
     pub max_requests: u32,
     pub requests_interval: Duration,
+    /// API-vendor verification, sent right after START_API as IB's client does.
+    pub verification: Option<Verification>,
+}
+
+/// What TWS asks a verified API vendor to sign (`verifyMessageAPI` or
+/// `verifyAndAuthMessageAPI`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyChallenge {
+    pub api_data: String,
+    /// Only in the exchange with an opaque ISV key.
+    pub xyz_challenge: Option<String>,
+}
+
+/// The signed answer to a [`VerifyChallenge`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyAnswer {
+    pub api_data: String,
+    /// The answer to [`VerifyChallenge::xyz_challenge`]; needed only with an
+    /// opaque ISV key.
+    pub xyz_response: Option<String>,
+}
+
+/// Signs a [`VerifyChallenge`]. An `Err` (why the signer could not sign)
+/// fails the connect with that message.
+pub type VerifySigner = Arc<dyn Fn(&VerifyChallenge) -> Result<VerifyAnswer, String> + Send + Sync>;
+
+/// IB's API-vendor verification: `verifyRequest` (or `verifyAndAuthRequest`
+/// with an opaque ISV key), then the signed `verifyMessage` (or
+/// `verifyAndAuthMessage`).
+#[derive(Clone)]
+pub struct Verification {
+    pub api_name: String,
+    pub api_version: String,
+    pub opaque_isv_key: Option<String>,
+    pub sign: VerifySigner,
+}
+
+impl std::fmt::Debug for Verification {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Verification")
+            .field("api_name", &self.api_name)
+            .field("api_version", &self.api_version)
+            .field(
+                "opaque_isv_key",
+                &self.opaque_isv_key.as_ref().map(|_| "..."),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for ConnectOptions {
@@ -119,6 +169,7 @@ impl Default for ConnectOptions {
             optional_capabilities: String::new(),
             max_requests: 45,
             requests_interval: Duration::from_secs(1),
+            verification: None,
         }
     }
 }
@@ -196,7 +247,7 @@ struct Inner {
     connection_time: String,
     next_id: AtomicI32,
     accounts: Mutex<Vec<String>>,
-    tx: mpsc::UnboundedSender<Vec<u8>>,
+    tx: mpsc::UnboundedSender<Write>,
     /// `None` while connected; the reason once closed.
     close_reason: Mutex<Option<String>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
@@ -277,6 +328,10 @@ impl Client {
             });
         }
 
+        // Messages that arrive before the API is ready, kept for the consumer.
+        let mut early: Vec<Incoming> = Vec::new();
+        let mut msgs = 0u64;
+        let mut sent = 1u64;
         let start =
             match encode_pb::start_api(server_version, opts.client_id, &opts.optional_capabilities)
             {
@@ -288,18 +343,27 @@ impl Client {
                 }
             };
         wr.write_all(&start).await?;
+        // IB's client sends the verification after START_API, as the first
+        // request.
+        if let Some(v) = &opts.verification {
+            sent += 2;
+            verify(server_version, v, &mut rd, &mut wr, &mut fb, &mut early).await?;
+            msgs += early.len() as u64;
+        }
 
-        // Read until both nextValidId and managedAccounts arrived; keep every
-        // message for the consumer.
-        let mut early: Vec<Incoming> = Vec::new();
+        // Read until both nextValidId and managedAccounts arrived (they can
+        // come during the verification); keep every message for the consumer.
         let mut next_id = None;
         let mut accounts = None;
-        let mut msgs = 0u64;
+        let mut seen = 0;
         while next_id.is_none() || accounts.is_none() {
-            let payload = read_frame(&mut rd, &mut fb).await?;
-            msgs += 1;
-            let m = decode(server_version, &payload)?;
-            match &m {
+            if seen == early.len() {
+                let payload = read_frame(&mut rd, &mut fb).await?;
+                msgs += 1;
+                early.push(decode(server_version, &payload)?);
+            }
+            seen += 1;
+            match &early[seen - 1] {
                 Incoming::NextValidId { order_id } => next_id = Some(*order_id),
                 Incoming::ManagedAccounts { accounts: a } => {
                     accounts = Some(
@@ -311,10 +375,9 @@ impl Client {
                 }
                 _ => {}
             }
-            early.push(m);
         }
 
-        let (tx, wrx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (tx, wrx) = mpsc::unbounded_channel::<Write>();
         let (etx, erx) = mpsc::unbounded_channel::<Vec<Incoming>>();
         let start_unix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -334,7 +397,7 @@ impl Client {
             bytes_recv: AtomicU64::new(0),
             bytes_sent: AtomicU64::new(0),
             msgs_recv: AtomicU64::new(msgs),
-            msgs_sent: AtomicU64::new(1),
+            msgs_sent: AtomicU64::new(sent),
         });
         let _ = etx.send(early);
 
@@ -406,7 +469,40 @@ impl Client {
         }
     }
 
-    /// Close the connection. Pending messages are dropped.
+    /// Close the connection after the writer has sent the requests queued
+    /// so far, waiting at most `flush` for it. Requests after the call fail
+    /// at once; [`Client::is_connected`] is false as soon as it starts.
+    pub async fn close(&self, flush: Duration) {
+        close(&self.inner, "closed by the client".into());
+        let deadline = tokio::time::Instant::now() + flush;
+        let mut tasks = std::mem::take(&mut *self.inner.tasks.lock());
+        let (done, written) = tokio::sync::oneshot::channel();
+        // The writer sends what is queued and shuts down its side; the
+        // reader then reads until TWS closes. Unread data at the close would
+        // reset the connection, and TWS could lose the last requests.
+        let finished = self.inner.tx.send(Write::Flush(done)).is_ok()
+            && tokio::time::timeout_at(deadline, async {
+                let _ = written.await;
+                // `connect` starts the reader first.
+                if let Some(reader) = tasks.first_mut() {
+                    let _ = reader.await;
+                }
+            })
+            .await
+            .is_ok();
+        if !finished {
+            tracing::warn!(
+                ?flush,
+                "the connection did not close in time; requests still queued are dropped"
+            );
+        }
+        for t in tasks {
+            t.abort();
+        }
+    }
+
+    /// Close the connection now. Requests still queued are dropped; see
+    /// [`Client::close`] to send them first.
     pub fn disconnect(&self) {
         close(&self.inner, "disconnected by the client".into());
         for t in self.inner.tasks.lock().drain(..) {
@@ -421,7 +517,7 @@ impl Client {
         }
         self.inner
             .tx
-            .send(frame)
+            .send(Write::Frame(frame))
             .map_err(|_| Error::Closed("writer stopped".into()))
     }
 
@@ -469,6 +565,96 @@ impl Client {
     pub fn update_config(&self, request: &serde_json::Value) -> Result<(), Error> {
         let f = encode_pb::update_config(self.server_version(), request);
         self.send_pb(f, "updateConfig", sv::UPDATE_CONFIG)
+    }
+}
+
+/// The API-vendor verification exchange. TWS answers the request with a
+/// challenge, the signed answer with the result.
+async fn verify(
+    server_version: i32,
+    v: &Verification,
+    rd: &mut OwnedReadHalf,
+    wr: &mut OwnedWriteHalf,
+    fb: &mut FrameBuffer,
+    early: &mut Vec<Incoming>,
+) -> Result<(), Error> {
+    let text = |write: &dyn Fn(&mut FieldWriter)| {
+        let mut w = FieldWriter::new();
+        write(&mut w);
+        text_frame(server_version, w.take())
+    };
+    let request = match &v.opaque_isv_key {
+        Some(key) => {
+            text(&|w| encode::verify_and_auth_request(w, &v.api_name, &v.api_version, key))
+        }
+        None => encode_pb::verify_request(server_version, &v.api_name, &v.api_version)
+            .unwrap_or_else(|| text(&|w| encode::verify_request(w, &v.api_name, &v.api_version))),
+    };
+    wr.write_all(&request).await?;
+    let refused = |why: String| {
+        Error::Closed(format!(
+            "TWS refused the API verification of {:?} {:?}: {why}. Check the API name, version and signer given to the verification",
+            v.api_name, v.api_version
+        ))
+    };
+    let unsigned = |why: String| {
+        Error::Closed(format!(
+            "the API verification signer of {:?} {:?} could not sign the TWS challenge: {why}. Fix the signer given to the verification (for example its key), then connect again",
+            v.api_name, v.api_version
+        ))
+    };
+    let mut answered = false;
+    loop {
+        let payload = read_frame(rd, fb).await?;
+        let m = decode(server_version, &payload)?;
+        match &m {
+            Incoming::VerifyMessageApi { api_data } if !answered => {
+                answered = true;
+                let answer = (v.sign)(&VerifyChallenge {
+                    api_data: api_data.clone(),
+                    xyz_challenge: None,
+                })
+                .map_err(unsigned)?;
+                let frame = encode_pb::verify_message(server_version, &answer.api_data)
+                    .unwrap_or_else(|| text(&|w| encode::verify_message(w, &answer.api_data)));
+                wr.write_all(&frame).await?;
+            }
+            Incoming::VerifyAndAuthMessageApi {
+                api_data,
+                xyz_challenge,
+            } if !answered => {
+                answered = true;
+                let answer = (v.sign)(&VerifyChallenge {
+                    api_data: api_data.clone(),
+                    xyz_challenge: Some(xyz_challenge.clone()),
+                })
+                .map_err(unsigned)?;
+                let xyz = answer.xyz_response.unwrap_or_default();
+                wr.write_all(&text(&|w| {
+                    encode::verify_and_auth_message(w, &answer.api_data, &xyz)
+                }))
+                .await?;
+            }
+            Incoming::VerifyCompleted {
+                is_successful,
+                error_text,
+            }
+            | Incoming::VerifyAndAuthCompleted {
+                is_successful,
+                error_text,
+            } => {
+                if !is_successful {
+                    return Err(refused(error_text.clone()));
+                }
+                early.push(m);
+                return Ok(());
+            }
+            Incoming::Error(e) if !crate::consts::is_warning_code(e.code) => {
+                return Err(refused(format!("error {}: {}", e.code, e.message)));
+            }
+            _ => {}
+        }
+        early.push(m);
     }
 }
 
@@ -569,10 +755,17 @@ async fn reader_task(
     }
 }
 
+/// What the writer task gets: a frame to send, or a flush: write the frames
+/// queued before it, shut down the write side and signal.
+enum Write {
+    Frame(Vec<u8>),
+    Flush(tokio::sync::oneshot::Sender<()>),
+}
+
 async fn writer_task(
     inner: std::sync::Weak<Inner>,
     mut wr: OwnedWriteHalf,
-    mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut rx: mpsc::UnboundedReceiver<Write>,
     max_requests: u32,
     interval: Duration,
 ) {
@@ -584,6 +777,17 @@ async fn writer_task(
             queue.push_back(more);
         }
         while !queue.is_empty() {
+            let frames = queue
+                .iter()
+                .take_while(|w| matches!(w, Write::Frame(_)))
+                .count();
+            if frames == 0 {
+                let _ = wr.shutdown().await;
+                if let Some(Write::Flush(done)) = queue.pop_front() {
+                    let _ = done.send(());
+                }
+                return;
+            }
             let now = Instant::now();
             while times
                 .front()
@@ -593,7 +797,7 @@ async fn writer_task(
             }
             // 0 disables the throttle.
             let room = if max_requests == 0 {
-                queue.len()
+                frames
             } else {
                 (max_requests as usize).saturating_sub(times.len())
             };
@@ -606,10 +810,12 @@ async fn writer_task(
                 }
                 continue;
             }
-            let n = room.min(queue.len());
+            let n = room.min(frames);
             out.clear();
-            for frame in queue.drain(..n) {
-                out.extend_from_slice(&frame);
+            for write in queue.drain(..n) {
+                if let Write::Frame(frame) = write {
+                    out.extend_from_slice(&frame);
+                }
             }
             if max_requests != 0 {
                 times.extend(std::iter::repeat_n(now, n));

@@ -954,6 +954,8 @@ dependencies = [
 name = "ibkit"
 version = "0.0.1"
 dependencies = [
+ "chrono",
+ "chrono-tz",
  "ibkit-tws",
  "parking_lot",
  "serde",
@@ -1007,7 +1009,10 @@ dependencies = [
  "ibkit-tws",
  "itoa",
  "memchr",
+ "parking_lot",
  "ryu",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",

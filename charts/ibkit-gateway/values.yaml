@@ -1,9 +1,9 @@
 image:
-  # Built by .github/workflows/publish-packages.yml; use your own registry for a
+  # Built by .github/workflows/release.yml; use your own registry for a
   # locally built image.
   repository: ghcr.io/racetozero/ibkit-gateway
   # Empty: the chart's appVersion, so the image follows a chart release.
-  tag: ""
+  tag: ''
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 credentials:
@@ -12,7 +12,7 @@ credentials:
   passwordKey: password
   # Optional key in the same Secret with the base32 Mobile Authenticator
   # (TOTP) secret. Empty: second-factor login waits for IB Key approval.
-  totpSecretKey: ""
+  totpSecretKey: ''
 gateway:
   tradingMode: paper
   apiPort: 4002
@@ -34,7 +34,7 @@ gateway:
   acceptOrderWarnings: true
   existingSession: refuse
   exportLogs: false
-  restartTime: "23:45"
+  restartTime: '23:45'
   timezone: America/New_York
   initializationTimeoutSeconds: 900
   softRestartTimeoutSeconds: 600
@@ -49,7 +49,7 @@ gateway:
   masterClientId: null
   # Comma-separated addresses or CIDR ranges that may use the API port;
   # empty allows every source that the NetworkPolicy admits.
-  apiAllowedSources: ""
+  apiAllowedSources: ''
   # Consecutive failed logins (unknown login dialog, unanswered second
   # factor) before retries stop to prevent an IBKR lock-out; 0: no limit.
   maxLoginFailures: 10
@@ -58,8 +58,8 @@ gateway:
   # Weekly local times, for example "Fri 23:00": pause Gateway until restart
   # (closedownAt), or log in again (coldRestartAt, for example "Sun 07:05",
   # when someone can approve IB Key). Empty: off.
-  closedownAt: ""
-  coldRestartAt: ""
+  closedownAt: ''
+  coldRestartAt: ''
 # VNC access to the virtual display, for account tasks and unknown dialogs.
 # x11vnc listens on the pod's loopback only: use
 # `kubectl port-forward deployment/<name> 5900` and a VNC viewer. The
@@ -67,7 +67,7 @@ gateway:
 vnc:
   enabled: false
   port: 5900
-  existingSecret: ""
+  existingSecret: ''
   passwordKey: password
 # REST and WebSocket control API (status, commands, settings, credentials,
 # TOTP secret, events). The bearer token is key `tokenKey` of Secret
@@ -75,7 +75,7 @@ vnc:
 controlApi:
   enabled: false
   port: 5800
-  existingSecret: ""
+  existingSecret: ''
   tokenKey: token
   # A Prometheus Operator ServiceMonitor that scrapes /v1/metrics with the
   # control API token. Needs controlApi.enabled and the monitoring.coreos.com CRDs.
@@ -86,19 +86,19 @@ controlApi:
 # POST to a webhook. The URL often holds a secret (Slack, Mattermost), so it
 # comes from a Secret key.
 alerts:
-  existingSecret: ""
+  existingSecret: ''
   urlKey: url
 persistence:
   enabled: true
   size: 2Gi
-  storageClass: ""
-  existingClaim: ""
+  storageClass: ''
+  existingClaim: ''
 resources:
   requests:
     cpu: 250m
     memory: 1Gi
   limits:
-    cpu: "2"
+    cpu: '2'
     memory: 2Gi
 networkPolicy:
   enabled: true

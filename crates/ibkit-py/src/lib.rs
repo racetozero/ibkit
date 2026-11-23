@@ -1,18 +1,26 @@
 //! Python bindings for ibkit.
 //!
 //! The extension exposes "cores": thin handles over the Rust objects. The pure
-//! Python package `ibkit` builds the ib_async-style API on top of them. Every
-//! request method takes a `blocking` flag: `True` blocks the calling thread
-//! with the GIL released, `False` returns an awaitable for asyncio.
+//! Python package `ibkit` builds its API on them: `ibkit.connect` on the cores
+//! in `client.rs`, and `ibkit.compat.ib_async` on the others. Every request
+//! method takes a `blocking` flag: `True` blocks the calling thread with the
+//! GIL released, `False` returns an awaitable for asyncio.
 
 // Request methods mirror IB's positional signatures.
 #![allow(clippy::too_many_arguments)]
+// `json!` of the FIX ExecutionReport has more fields than the default limit.
+#![recursion_limit = "256"]
 
-use ibkit::state::{
+mod client;
+mod fix;
+mod web;
+mod web_api;
+
+use ibkit::compat::ib_async::*;
+use ibkit::compat::ib_async::{
     BarsHandle, Event, PnLHandle, PnLSingleHandle, RealTimeBarsHandle, ScanHandle, TickerHandle,
     TradeHandle,
 };
-use ibkit::*;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 use pyo3_async_runtimes::tokio::{future_into_py, get_runtime};
@@ -33,9 +41,24 @@ mod errors {
     pyo3::import_exception!(ibkit.errors, TimeoutError);
     pyo3::import_exception!(ibkit.errors, InvalidArgumentError);
     pyo3::import_exception!(ibkit.errors, GatewayError);
+    pyo3::import_exception!(ibkit.errors, ContractNotFoundError);
+    pyo3::import_exception!(ibkit.errors, AmbiguousContractError);
+    pyo3::import_exception!(ibkit.errors, TwsOrderRejectedError);
+    pyo3::import_exception!(ibkit.errors, MarketDataReroutedError);
+    pyo3::import_exception!(ibkit.errors, FixOrderRejectedError);
+    pyo3::import_exception!(ibkit.errors, CancelRejectedError);
+    pyo3::import_exception!(ibkit.errors, AllocationRejectedError);
+    pyo3::import_exception!(ibkit.errors, LogonError);
+    pyo3::import_exception!(ibkit.errors, NotConnectedError);
+    pyo3::import_exception!(ibkit.errors, HttpStatusError);
+    pyo3::import_exception!(ibkit.errors, DecodeError);
+    pyo3::import_exception!(ibkit.errors, WebOrderRejectedError);
+    pyo3::import_exception!(ibkit.errors, OAuthError);
 }
 use errors::{
-    ConnectionError, GatewayError, IbkitError, InvalidArgumentError, RequestError, TimeoutError,
+    AmbiguousContractError, ConnectionError, ContractNotFoundError, GatewayError, IbkitError,
+    InvalidArgumentError, MarketDataReroutedError, RequestError, TimeoutError,
+    TwsOrderRejectedError,
 };
 
 /// The error class of `kind`, shared with the Node binding.
@@ -49,10 +72,33 @@ fn kind_err(kind: ibkit::ErrorKind, message: String) -> PyErr {
 }
 
 fn err(e: ibkit::Error) -> PyErr {
+    let text = e.to_string();
     match e {
         ibkit::Error::Request(r) => RequestError::new_err((r.req_id, r.code, r.message)),
         ibkit::Error::Invalid(m) => InvalidArgumentError::new_err(m),
-        other => kind_err(other.kind(), other.to_string()),
+        ibkit::Error::ContractNotFound(contract) => {
+            ContractNotFoundError::new_err((text, contract))
+        }
+        // The Python class turns the candidates into `ibkit.Contract`s.
+        ibkit::Error::AmbiguousContract {
+            contract,
+            candidates,
+        } => match Python::attach(|py| to_py(py, &candidates)) {
+            Ok(candidates) => AmbiguousContractError::new_err((text, contract, candidates)),
+            Err(e) => e,
+        },
+        ibkit::Error::OrderRejected {
+            order_id,
+            code,
+            message,
+        } => TwsOrderRejectedError::new_err((order_id, code, message)),
+        ibkit::Error::MarketDataRerouted {
+            what,
+            contract,
+            con_id,
+            exchange,
+        } => MarketDataReroutedError::new_err((text, what, contract, con_id, exchange)),
+        other => kind_err(other.kind(), text),
     }
 }
 
@@ -67,7 +113,7 @@ fn attach_py<T: Serialize>(v: &T) -> PyResult<Py<PyAny>> {
 fn from_py<T: DeserializeOwned>(obj: &Bound<'_, PyAny>, what: &str) -> PyResult<T> {
     depythonize(obj).map_err(|e| {
         InvalidArgumentError::new_err(format!(
-            "{what} is not valid: {e}. Pass the dictionary form produced by ibkit.util.to_dict"
+            "{what} is not valid: {e}. Pass the dictionary form produced by ibkit.compat.ib_async.util.to_dict"
         ))
     })
 }
@@ -84,7 +130,7 @@ fn warn_in_event_loop(py: Python<'_>) -> PyResult<()> {
     PyErr::warn(
         py,
         &py.get_type::<pyo3::exceptions::PyRuntimeWarning>(),
-        c"A blocking ibkit call ran inside a running asyncio event loop, which stops the loop until the call returns. Await the ...Async method (or use AsyncWebClient) instead; in a notebook, call ibkit.util.startLoop() first.",
+        c"A blocking ibkit call ran inside a running asyncio event loop, which stops the loop until the call returns. Await the ...Async method instead; in a notebook, call ibkit.compat.ib_async.util.startLoop() first.",
         2,
     )
 }
@@ -1560,739 +1606,6 @@ client_core! {
 
 }
 
-// ---- Web API -----------------------------------------------------------------
-
-/// Web API client (`ibkit.web.WebClient` wraps it).
-#[pyclass(frozen, module = "ibkit._ibkit")]
-pub struct WebCore(Arc<ibkit_web::WebClient>);
-
-fn web_err(e: ibkit_web::WebError) -> PyErr {
-    kind_err(e.kind(), e.to_string())
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OAuthArgs {
-    consumer_key: String,
-    access_token: String,
-    access_token_secret: String,
-    encryption_key: String,
-    signature_key: String,
-    dh_prime: String,
-    #[serde(default)]
-    dh_generator: Option<u32>,
-    #[serde(default)]
-    realm: Option<String>,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OAuth2Args {
-    client_id: String,
-    key_id: String,
-    credential: String,
-    private_key: String,
-    ip: String,
-    #[serde(default)]
-    scope: Option<String>,
-    #[serde(default)]
-    auth_url: Option<String>,
-}
-
-#[pymethods]
-impl WebCore {
-    #[new]
-    #[pyo3(signature = (base_url, accept_invalid_certs, timeout, oauth=None, oauth2=None, pacing=true))]
-    fn new(
-        base_url: String,
-        accept_invalid_certs: bool,
-        timeout: f64,
-        oauth: Option<&Bound<'_, PyAny>>,
-        oauth2: Option<&Bound<'_, PyAny>>,
-        pacing: bool,
-    ) -> PyResult<Self> {
-        let oauth = match oauth {
-            Some(o) if !o.is_none() => {
-                let a: OAuthArgs = from_py(o, "oauth settings")?;
-                let mut cfg = ibkit_web::OAuthConfig::new(
-                    &a.consumer_key,
-                    &a.access_token,
-                    &a.access_token_secret,
-                    &a.encryption_key,
-                    &a.signature_key,
-                    &a.dh_prime,
-                );
-                if let Some(g) = a.dh_generator {
-                    cfg.dh_generator = g;
-                }
-                if let Some(r) = a.realm {
-                    cfg.realm = r;
-                }
-                Some(cfg)
-            }
-            _ => None,
-        };
-        let oauth2 = match oauth2 {
-            Some(o) if !o.is_none() => {
-                let a: OAuth2Args = from_py(o, "oauth2 settings")?;
-                let mut cfg = ibkit_web::OAuth2Config::new(
-                    &a.client_id,
-                    &a.key_id,
-                    &a.credential,
-                    &a.private_key,
-                    &a.ip,
-                );
-                if let Some(scope) = a.scope {
-                    cfg.scope = scope;
-                }
-                if let Some(url) = a.auth_url {
-                    cfg.auth_url = url;
-                }
-                Some(cfg)
-            }
-            _ => None,
-        };
-        let cfg = ibkit_web::WebConfig {
-            base_url,
-            accept_invalid_certs,
-            timeout: Duration::from_secs_f64(timeout),
-            oauth,
-            oauth2,
-            pacing,
-        };
-        Ok(Self(Arc::new(
-            ibkit_web::WebClient::new(cfg).map_err(web_err)?,
-        )))
-    }
-
-    /// Send `method` to `path` with optional query pairs and JSON body.
-    #[pyo3(signature = (method, path, query=None, body=None, blocking=true))]
-    fn request(
-        &self,
-        py: Python<'_>,
-        method: &str,
-        path: String,
-        query: Option<&Bound<'_, PyAny>>,
-        body: Option<&Bound<'_, PyAny>>,
-        blocking: bool,
-    ) -> PyResult<Py<PyAny>> {
-        let method = ibkit_web::client::parse_method(method).map_err(web_err)?;
-        let query: Vec<(String, String)> = match query {
-            Some(q) if !q.is_none() => {
-                let map: serde_json::Map<String, serde_json::Value> = from_py(q, "query")?;
-                map.into_iter()
-                    .filter(|(_, v)| !v.is_null())
-                    .map(|(k, v)| {
-                        (
-                            k,
-                            if let serde_json::Value::String(s) = v {
-                                s
-                            } else {
-                                v.to_string()
-                            },
-                        )
-                    })
-                    .collect()
-            }
-            _ => Vec::new(),
-        };
-        let body: Option<serde_json::Value> = match body {
-            Some(b) if !b.is_none() => Some(from_py(b, "body")?),
-            _ => None,
-        };
-        let web = self.0.clone();
-        run(py, blocking, async move {
-            let v = web
-                .request(method, &path, &query, body.as_ref())
-                .await
-                .map_err(web_err)?;
-            attach_py(&v)
-        })
-    }
-
-    /// Send `method` to a `/gw/api` path (Account Management and other
-    /// OAuth 2.0 endpoints): access token, and a signed JWT body.
-    #[pyo3(signature = (method, path, query=None, body=None, blocking=true))]
-    fn gw_request(
-        &self,
-        py: Python<'_>,
-        method: &str,
-        path: String,
-        query: Option<&Bound<'_, PyAny>>,
-        body: Option<&Bound<'_, PyAny>>,
-        blocking: bool,
-    ) -> PyResult<Py<PyAny>> {
-        let method = ibkit_web::client::parse_method(method).map_err(web_err)?;
-        let query: Vec<(String, String)> = match query {
-            Some(q) if !q.is_none() => {
-                let map: serde_json::Map<String, serde_json::Value> = from_py(q, "query")?;
-                map.into_iter()
-                    .filter(|(_, v)| !v.is_null())
-                    .map(|(k, v)| match v {
-                        serde_json::Value::String(s) => (k, s),
-                        other => (k, other.to_string()),
-                    })
-                    .collect()
-            }
-            _ => Vec::new(),
-        };
-        let body: Option<serde_json::Value> = match body {
-            Some(b) if !b.is_none() => Some(from_py(b, "body")?),
-            _ => None,
-        };
-        let web = self.0.clone();
-        run(py, blocking, async move {
-            let v = web
-                .gw_request(method, &path, &query, body.as_ref())
-                .await
-                .map_err(web_err)?;
-            attach_py(&v)
-        })
-    }
-
-    #[pyo3(signature = (blocking=true))]
-    fn oauth_request_token(&self, py: Python<'_>, blocking: bool) -> PyResult<Py<PyAny>> {
-        let web = self.0.clone();
-        run(py, blocking, async move {
-            let token = web.oauth_request_token().await.map_err(web_err)?;
-            Python::attach(|py| to_py(py, &token))
-        })
-    }
-
-    #[pyo3(signature = (request_token, verifier, blocking=true))]
-    fn oauth_access_token(
-        &self,
-        py: Python<'_>,
-        request_token: String,
-        verifier: String,
-        blocking: bool,
-    ) -> PyResult<Py<PyAny>> {
-        let web = self.0.clone();
-        run(py, blocking, async move {
-            let v = web
-                .oauth_access_token(&request_token, &verifier)
-                .await
-                .map_err(web_err)?;
-            attach_py(&v)
-        })
-    }
-
-    #[pyo3(signature = (compete=true, blocking=true))]
-    fn oauth_init(&self, py: Python<'_>, compete: bool, blocking: bool) -> PyResult<Py<PyAny>> {
-        let web = self.0.clone();
-        run(py, blocking, async move {
-            let v = web.oauth_init(compete).await.map_err(web_err)?;
-            attach_py(&v)
-        })
-    }
-
-    #[pyo3(signature = (compete=true, blocking=true))]
-    fn oauth2_init(&self, py: Python<'_>, compete: bool, blocking: bool) -> PyResult<Py<PyAny>> {
-        let web = self.0.clone();
-        run(py, blocking, async move {
-            let v = web.oauth2_init(compete).await.map_err(web_err)?;
-            attach_py(&v)
-        })
-    }
-
-    fn live_session_token(&self) -> Option<String> {
-        self.0.live_session_token()
-    }
-}
-
-// ---- Web API WebSocket ---------------------------------------------------------
-
-/// Web API WebSocket (`ibkit.web.WsClient` wraps it).
-#[pyclass(frozen, module = "ibkit._ibkit")]
-pub struct WsCore {
-    sender: ibkit_web::WsSender,
-    client: Arc<tokio::sync::Mutex<ibkit_web::WsClient>>,
-}
-
-fn ws_err(e: ibkit_web::ws::WsError) -> PyErr {
-    kind_err(e.kind(), e.to_string())
-}
-
-fn secs(v: Option<f64>) -> Option<Duration> {
-    v.filter(|s| *s > 0.0).map(Duration::from_secs_f64)
-}
-
-#[pymethods]
-impl WsCore {
-    #[staticmethod]
-    #[pyo3(signature = (url, session=None, oauth_token=None, bearer_token=None, accept_invalid_certs=false, heartbeat=Some(30.0), confirm_timeout=Some(10.0), renew_market_data=Some(600.0), blocking=true))]
-    fn connect(
-        py: Python<'_>,
-        url: String,
-        session: Option<String>,
-        oauth_token: Option<String>,
-        bearer_token: Option<String>,
-        accept_invalid_certs: bool,
-        heartbeat: Option<f64>,
-        confirm_timeout: Option<f64>,
-        renew_market_data: Option<f64>,
-        blocking: bool,
-    ) -> PyResult<Py<PyAny>> {
-        let auth = ibkit_web::WsAuth {
-            session,
-            oauth_token,
-            bearer_token,
-            accept_invalid_certs,
-            heartbeat: secs(heartbeat),
-            confirm_timeout: secs(confirm_timeout),
-            renew_market_data: secs(renew_market_data),
-        };
-        run(py, blocking, async move {
-            let ws = ibkit_web::WsClient::connect(&url, auth)
-                .await
-                .map_err(ws_err)?;
-            let core = WsCore {
-                sender: ws.sender(),
-                client: Arc::new(tokio::sync::Mutex::new(ws)),
-            };
-            Python::attach(|py| Ok(Py::new(py, core)?.into_any()))
-        })
-    }
-
-    fn send(&self, text: String) -> PyResult<()> {
-        self.sender.send(text).map_err(ws_err)
-    }
-    fn subscribe_market_data(&self, conid: i64, fields: Vec<String>) -> PyResult<()> {
-        self.sender
-            .subscribe_market_data(
-                conid,
-                &fields.iter().map(String::as_str).collect::<Vec<_>>(),
-            )
-            .map_err(ws_err)
-    }
-    fn unsubscribe_market_data(&self, conid: i64) -> PyResult<()> {
-        self.sender.unsubscribe_market_data(conid).map_err(ws_err)
-    }
-    #[pyo3(signature = (filters=Vec::new()))]
-    fn subscribe_orders(&self, filters: Vec<String>) -> PyResult<()> {
-        let filters: Vec<&str> = filters.iter().map(String::as_str).collect();
-        self.sender.subscribe_orders(&filters).map_err(ws_err)
-    }
-    fn exercise_options(&self, conid: i64) -> PyResult<()> {
-        self.sender.exercise_options(conid).map_err(ws_err)
-    }
-    fn subscribe_pnl(&self) -> PyResult<()> {
-        self.sender.subscribe_pnl().map_err(ws_err)
-    }
-    #[pyo3(signature = (realtime_updates_only=false, days=None))]
-    fn subscribe_trades(&self, realtime_updates_only: bool, days: Option<u8>) -> PyResult<()> {
-        self.sender
-            .subscribe_trades(realtime_updates_only, days)
-            .map_err(ws_err)
-    }
-    fn subscribe_account_summary(&self, account_id: &str) -> PyResult<()> {
-        self.sender
-            .subscribe_account_summary(account_id)
-            .map_err(ws_err)
-    }
-    fn subscribe_account_ledger(&self, account_id: &str) -> PyResult<()> {
-        self.sender
-            .subscribe_account_ledger(account_id)
-            .map_err(ws_err)
-    }
-    #[pyo3(signature = (account_id, conid, exchange=None))]
-    fn subscribe_book_trader(
-        &self,
-        account_id: &str,
-        conid: i64,
-        exchange: Option<String>,
-    ) -> PyResult<()> {
-        self.sender
-            .subscribe_book_trader(account_id, conid, exchange.as_deref())
-            .map_err(ws_err)
-    }
-
-    /// Next message as `(topic, args, data)`; `None` on timeout or close.
-    #[pyo3(signature = (timeout=None, blocking=true))]
-    fn recv(&self, py: Python<'_>, timeout: Option<f64>, blocking: bool) -> PyResult<Py<PyAny>> {
-        let client = self.client.clone();
-        run(py, blocking, async move {
-            let mut ws = client.lock().await;
-            let m = match timeout {
-                Some(t) => tokio::time::timeout(Duration::from_secs_f64(t.max(0.0)), ws.recv())
-                    .await
-                    .ok()
-                    .flatten(),
-                None => ws.recv().await,
-            };
-            Python::attach(|py| match m {
-                Some(m) => Ok(PyTuple::new(
-                    py,
-                    [
-                        to_py(py, &m.topic)?,
-                        to_py(py, &m.args)?,
-                        to_py(py, &m.data)?,
-                    ],
-                )?
-                .into_any()
-                .unbind()),
-                None => Ok(py.None()),
-            })
-        })
-    }
-}
-
-// ---- FIX ---------------------------------------------------------------------
-
-/// FIX initiator session (`ibkit.fix.FixSession` wraps it).
-#[pyclass(frozen, module = "ibkit._ibkit")]
-pub struct FixCore {
-    handle: ibkit_fix::FixHandle,
-    events: Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<ibkit_fix::FixEvent>>>,
-}
-
-fn fix_message(msg_type: &str, fields: Vec<(u32, String)>) -> ibkit_fix::Message {
-    let mut m = ibkit_fix::Message::new(msg_type);
-    m.fields = fields;
-    m
-}
-
-fn fix_event_to_py(py: Python<'_>, e: ibkit_fix::FixEvent) -> PyResult<Py<PyAny>> {
-    let items: Vec<Py<PyAny>> = match e {
-        ibkit_fix::FixEvent::App(m) => vec![
-            to_py(py, "app")?,
-            to_py(py, &m.msg_type)?,
-            to_py(py, &m.fields)?,
-        ],
-        ibkit_fix::FixEvent::Session(s) => {
-            vec![to_py(py, "session")?, to_py(py, &format!("{s:?}"))?]
-        }
-        ibkit_fix::FixEvent::Disconnected(r) => vec![to_py(py, "disconnected")?, to_py(py, &r)?],
-    };
-    Ok(PyTuple::new(py, items)?.into_any().unbind())
-}
-
-#[pymethods]
-impl FixCore {
-    #[staticmethod]
-    #[pyo3(signature = (host, port, sender_comp_id, target_comp_id, heartbeat_interval=30, reset_on_logon=false, seq_file=None, logon_fields=Vec::new(), tls_ca_file=None, tls_server_name=None, max_latency=Some(120.0), compression=false, blocking=true))]
-    fn connect(
-        py: Python<'_>,
-        host: String,
-        port: u16,
-        sender_comp_id: String,
-        target_comp_id: String,
-        heartbeat_interval: u64,
-        reset_on_logon: bool,
-        seq_file: Option<String>,
-        logon_fields: Vec<(u32, String)>,
-        tls_ca_file: Option<String>,
-        tls_server_name: Option<String>,
-        max_latency: Option<f64>,
-        compression: bool,
-        blocking: bool,
-    ) -> PyResult<Py<PyAny>> {
-        use ibkit_fix::rustls;
-        use rustls::pki_types::CertificateDer;
-        use rustls::pki_types::pem::PemObject;
-        let mut cfg = ibkit_fix::SessionConfig::initiator(&sender_comp_id, &target_comp_id);
-        cfg.heartbeat_interval = Duration::from_secs(heartbeat_interval.max(1));
-        cfg.reset_on_logon = reset_on_logon;
-        cfg.logon_fields = logon_fields;
-        cfg.max_latency = max_latency.map(|s| Duration::from_secs_f64(s.max(0.0)));
-        cfg.compression = compression;
-        let tls = match &tls_ca_file {
-            Some(path) => {
-                let mut roots = rustls::RootCertStore::empty();
-                let certs = CertificateDer::pem_file_iter(path)
-                    .and_then(|it| it.collect::<std::result::Result<Vec<_>, _>>())
-                    .map_err(|e| {
-                        InvalidArgumentError::new_err(format!(
-                            "could not read PEM certificates from tlsCaFile={path:?}: {e}; pass a file with the CA or server certificate in PEM form"
-                        ))
-                    })?;
-                for cert in certs {
-                    roots.add(cert).map_err(|e| {
-                        InvalidArgumentError::new_err(format!(
-                            "tlsCaFile={path:?} holds a certificate rustls rejects: {e}"
-                        ))
-                    })?;
-                }
-                let provider = Arc::new(rustls::crypto::ring::default_provider());
-                let config = rustls::ClientConfig::builder_with_provider(provider)
-                    .with_safe_default_protocol_versions()
-                    .map_err(|e| IbkitError::new_err(e.to_string()))?
-                    .with_root_certificates(roots)
-                    .with_no_client_auth();
-                Some(Arc::new(config))
-            }
-            None => None,
-        };
-        let store: Box<dyn ibkit_fix::SeqStore> = match seq_file {
-            Some(p) => Box::new(ibkit_fix::FileStore(p.into())),
-            None => Box::new(ibkit_fix::MemoryStore::default()),
-        };
-        run(py, blocking, async move {
-            let addr = format!("{host}:{port}");
-            let connected = match tls {
-                Some(tls) => {
-                    let name = tls_server_name.unwrap_or_else(|| host.clone());
-                    ibkit_fix::connect_tls(&addr, &name, tls, cfg, store).await
-                }
-                None => ibkit_fix::connect(&addr, cfg, store).await,
-            };
-            let (handle, rx) = connected.map_err(|e| {
-                ConnectionError::new_err(format!(
-                    "could not connect to the FIX gateway at {host}:{port}: {e}"
-                ))
-            })?;
-            Python::attach(|py| {
-                Ok(Py::new(
-                    py,
-                    FixCore {
-                        handle,
-                        events: Arc::new(tokio::sync::Mutex::new(rx)),
-                    },
-                )?
-                .into_any())
-            })
-        })
-    }
-
-    fn send(&self, msg_type: &str, fields: Vec<(u32, String)>) -> PyResult<()> {
-        self.handle
-            .send(fix_message(msg_type, fields))
-            .map_err(|e| ConnectionError::new_err(e.to_string()))
-    }
-
-    fn logout(&self, text: &str) -> PyResult<()> {
-        self.handle
-            .logout(text)
-            .map_err(|e| ConnectionError::new_err(e.to_string()))
-    }
-
-    /// Wait up to `timeout` seconds for the next event; `None` on timeout.
-    #[pyo3(signature = (timeout, blocking=true))]
-    fn poll(&self, py: Python<'_>, timeout: f64, blocking: bool) -> PyResult<Py<PyAny>> {
-        let rx = self.events.clone();
-        run(py, blocking, async move {
-            let got = tokio::time::timeout(Duration::from_secs_f64(timeout.max(0.0)), async {
-                rx.lock().await.recv().await
-            })
-            .await
-            .ok()
-            .flatten();
-            Python::attach(|py| match got {
-                Some(e) => fix_event_to_py(py, e),
-                None => Ok(py.None()),
-            })
-        })
-    }
-}
-
-/// IB order tags without a TWS `Order` field (`ibkit_fix::ib::OrderExtras`).
-#[derive(serde::Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct FixExtras {
-    parent_cl_ord_id: Option<String>,
-    sender_location_id: Option<String>,
-    allocations: Vec<(String, f64)>,
-    disable_fa_close_first: bool,
-    strict_per_account_allocation: bool,
-    delta_hedge: bool,
-    fx_conversion: bool,
-    use_net_price: bool,
-    no_dark_pools: bool,
-    staged: bool,
-}
-
-/// NewOrderSingle fields built from a contract, an order and optional extras.
-#[pyfunction]
-#[pyo3(signature = (cl_ord_id, contract, order, extras=None))]
-fn fix_new_order_single(
-    cl_ord_id: &str,
-    contract: &Bound<'_, PyAny>,
-    order: &Bound<'_, PyAny>,
-    extras: Option<&Bound<'_, PyAny>>,
-) -> PyResult<Vec<(u32, String)>> {
-    let c: Contract = from_py(contract, "contract")?;
-    let o: Order = from_py(order, "order")?;
-    let x: FixExtras = match extras {
-        Some(e) if !e.is_none() => from_py(e, "extras")?,
-        _ => FixExtras::default(),
-    };
-    let allocations: Vec<(&str, f64)> = x
-        .allocations
-        .iter()
-        .map(|(a, q)| (a.as_str(), *q))
-        .collect();
-    let extras = ibkit_fix::ib::OrderExtras {
-        parent_cl_ord_id: x.parent_cl_ord_id.as_deref(),
-        sender_location_id: x.sender_location_id.as_deref(),
-        allocations: &allocations,
-        disable_fa_close_first: x.disable_fa_close_first,
-        strict_per_account_allocation: x.strict_per_account_allocation,
-        delta_hedge: x.delta_hedge,
-        fx_conversion: x.fx_conversion,
-        use_net_price: x.use_net_price,
-        no_dark_pools: x.no_dark_pools,
-        staged: x.staged,
-    };
-    ibkit_fix::ib::new_order_single_with(cl_ord_id, &c, &o, &extras)
-        .map(|m| m.fields)
-        .map_err(|e| InvalidArgumentError::new_err(e.0))
-}
-
-/// Option exercise or lapse request fields (`exercise` "exercise" or "lapse").
-#[pyfunction]
-fn fix_option_exercise(
-    cl_ord_id: &str,
-    contract: &Bound<'_, PyAny>,
-    order: &Bound<'_, PyAny>,
-    exercise: &str,
-    revocable: bool,
-) -> PyResult<Vec<(u32, String)>> {
-    use ibkit_fix::ib::ExerciseType;
-    let kind = match exercise {
-        "exercise" => ExerciseType::Exercise,
-        "lapse" => ExerciseType::Lapse,
-        other => {
-            return Err(InvalidArgumentError::new_err(format!(
-                "exercise is {other:?}; use 'exercise' or 'lapse'"
-            )));
-        }
-    };
-    let c: Contract = from_py(contract, "contract")?;
-    let o: Order = from_py(order, "order")?;
-    ibkit_fix::ib::option_exercise(cl_ord_id, &c, &o, kind, revocable)
-        .map(|m| m.fields)
-        .map_err(|e| InvalidArgumentError::new_err(e.0))
-}
-
-/// OrderCancelReplaceRequest (35=G) fields.
-#[pyfunction]
-fn fix_cancel_replace(
-    orig_cl_ord_id: &str,
-    cl_ord_id: &str,
-    contract: &Bound<'_, PyAny>,
-    order: &Bound<'_, PyAny>,
-) -> PyResult<Vec<(u32, String)>> {
-    let c: Contract = from_py(contract, "contract")?;
-    let o: Order = from_py(order, "order")?;
-    ibkit_fix::ib::cancel_replace(orig_cl_ord_id, cl_ord_id, &c, &o)
-        .map(|m| m.fields)
-        .map_err(|e| InvalidArgumentError::new_err(e.0))
-}
-
-/// OrderCancelRequest (35=F) fields.
-#[pyfunction]
-fn fix_cancel_request(
-    orig_cl_ord_id: &str,
-    cl_ord_id: &str,
-    account: &str,
-    contract: &Bound<'_, PyAny>,
-    action: &str,
-    quantity: f64,
-) -> PyResult<Vec<(u32, String)>> {
-    let c: Contract = from_py(contract, "contract")?;
-    ibkit_fix::ib::cancel_request(orig_cl_ord_id, cl_ord_id, account, &c, action, quantity)
-        .map(|m| m.fields)
-        .map_err(|e| InvalidArgumentError::new_err(e.0))
-}
-
-/// OrderStatusRequest (35=H) fields; `cl_ord_id` "*" asks for all open orders.
-#[pyfunction]
-fn fix_order_status_request(account: &str, cl_ord_id: &str) -> Vec<(u32, String)> {
-    ibkit_fix::ib::order_status_request(account, cl_ord_id).fields
-}
-
-/// NewOrderMultileg (35=AB) fields; `legs` are `(contract, ratio, action, openClose)`.
-#[pyfunction]
-fn fix_new_order_multileg(
-    cl_ord_id: &str,
-    combo: &Bound<'_, PyAny>,
-    legs: Vec<(Bound<'_, PyAny>, f64, String, String)>,
-    order: &Bound<'_, PyAny>,
-) -> PyResult<Vec<(u32, String)>> {
-    let combo: Contract = from_py(combo, "combo contract")?;
-    let o: Order = from_py(order, "order")?;
-    let contracts = legs
-        .iter()
-        .map(|(c, _, _, _)| from_py::<Contract>(c, "leg contract"))
-        .collect::<PyResult<Vec<_>>>()?;
-    let legs: Vec<ibkit_fix::ib::Leg<'_>> = contracts
-        .iter()
-        .zip(&legs)
-        .map(
-            |(contract, (_, ratio, action, open_close))| ibkit_fix::ib::Leg {
-                contract,
-                ratio: *ratio,
-                action,
-                open_close,
-            },
-        )
-        .collect();
-    ibkit_fix::ib::new_order_multileg(cl_ord_id, &combo, &legs, &o)
-        .map(|m| m.fields)
-        .map_err(|e| InvalidArgumentError::new_err(e.0))
-}
-
-/// MultilegCancelReplace (35=AC) fields (quantity and price only).
-#[pyfunction]
-fn fix_multileg_cancel_replace(
-    orig_cl_ord_id: &str,
-    cl_ord_id: &str,
-    combo: &Bound<'_, PyAny>,
-    order: &Bound<'_, PyAny>,
-) -> PyResult<Vec<(u32, String)>> {
-    let c: Contract = from_py(combo, "combo contract")?;
-    let o: Order = from_py(order, "order")?;
-    ibkit_fix::ib::multileg_cancel_replace(orig_cl_ord_id, cl_ord_id, &c, &o)
-        .map(|m| m.fields)
-        .map_err(|e| InvalidArgumentError::new_err(e.0))
-}
-
-/// AllocationInstruction (35=J) fields; `trans_type` is "new", "replace" or
-/// "cancel", `allocations` are `(clearing broker, quantity)`.
-#[pyfunction]
-#[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (alloc_id, trans_type, ref_alloc_id, account, contract, action, quantity, avg_px, trade_date, allocations))]
-fn fix_allocation_instruction(
-    alloc_id: &str,
-    trans_type: &str,
-    ref_alloc_id: Option<&str>,
-    account: &str,
-    contract: &Bound<'_, PyAny>,
-    action: &str,
-    quantity: f64,
-    avg_px: f64,
-    trade_date: &str,
-    allocations: Vec<(String, f64)>,
-) -> PyResult<Vec<(u32, String)>> {
-    use ibkit_fix::ib::AllocTransType;
-    let kind = match trans_type {
-        "new" => AllocTransType::New,
-        "replace" => AllocTransType::Replace,
-        "cancel" => AllocTransType::Cancel,
-        other => {
-            return Err(InvalidArgumentError::new_err(format!(
-                "transType is {other:?}; use 'new', 'replace' or 'cancel'"
-            )));
-        }
-    };
-    let c: Contract = from_py(contract, "contract")?;
-    let allocs: Vec<(&str, f64)> = allocations.iter().map(|(a, q)| (a.as_str(), *q)).collect();
-    ibkit_fix::ib::allocation_instruction(
-        alloc_id,
-        kind,
-        ref_alloc_id,
-        account,
-        &c,
-        action,
-        quantity,
-        avg_px,
-        trade_date,
-        &allocs,
-    )
-    .map(|m| m.fields)
-    .map_err(|e| InvalidArgumentError::new_err(e.0))
-}
-
 // ---- testing -------------------------------------------------------------------
 
 /// In-process fake TWS server for tests (wraps `ibkit_tws::testing::FakeTws`).
@@ -2373,6 +1686,16 @@ impl FakeTws {
         to_py(py, &ibkit::tws::pb::to_json(name, &m))
     }
 
+    /// The next request with message id `msg_id` that the server got
+    /// (START_API too, which the responder does not see); waits up to 5 s.
+    fn next_request_with_id(&mut self, py: Python<'_>, msg_id: i32) -> PyResult<Vec<String>> {
+        let inner = self
+            .inner
+            .as_mut()
+            .ok_or_else(|| InvalidArgumentError::new_err("the fake TWS is closed"))?;
+        Ok(py.detach(|| get_runtime().block_on(inner.next_request_with_id(msg_id))))
+    }
+
     /// Push one message (list of fields) to connected clients.
     fn send(&self, fields: Vec<String>) {
         if let Some(t) = &self.inner {
@@ -2383,6 +1706,205 @@ impl FakeTws {
     fn close(&mut self) {
         self.inner = None;
     }
+}
+
+/// A TLS acceptor with the certificate chain and key in the PEM files.
+fn tls_acceptor(cert: &str, key: &str) -> PyResult<tokio_rustls::TlsAcceptor> {
+    use ibkit_fix::rustls;
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    let bad = |what: &str, e: &dyn std::fmt::Display| {
+        InvalidArgumentError::new_err(format!(
+            "the fake FIX acceptor cannot read the {what}: {e}; give PEM files of a certificate and its key"
+        ))
+    };
+    let certs = CertificateDer::pem_file_iter(cert)
+        .and_then(|it| it.collect::<std::result::Result<Vec<_>, _>>())
+        .map_err(|e| bad("certificate", &e))?;
+    let key = PrivateKeyDer::from_pem_file(key).map_err(|e| bad("key", &e))?;
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|e| bad("TLS versions", &e))?
+    .with_no_client_auth()
+    .with_single_cert(certs, key)
+    .map_err(|e| bad("certificate and key", &e))?;
+    Ok(tokio_rustls::TlsAcceptor::from(Arc::new(config)))
+}
+
+/// IB's side of a FIX session for tests: it accepts each connection from
+/// SenderCompID `CLIENT` and hands the client's application messages to
+/// the test, which answers with `send`.
+#[pyclass(frozen, module = "ibkit._ibkit")]
+pub struct FakeFix {
+    port: u16,
+    events: tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<ibkit_fix::FixEvent>>,
+    handle: Arc<std::sync::Mutex<Option<ibkit_fix::FixHandle>>>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+#[pymethods]
+impl FakeFix {
+    /// With `tls` (`(cert_pem, key_pem)` file paths), the acceptor speaks
+    /// TLS with that certificate.
+    #[new]
+    #[pyo3(signature = (tls = None))]
+    fn new(py: Python<'_>, tls: Option<(String, String)>) -> PyResult<Self> {
+        let acceptor = tls
+            .map(|(cert, key)| tls_acceptor(&cert, &key))
+            .transpose()?;
+        py.detach(|| {
+            get_runtime().block_on(async {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                    .await
+                    .map_err(|e| ConnectionError::new_err(e.to_string()))?;
+                let port = listener
+                    .local_addr()
+                    .map_err(|e| ConnectionError::new_err(e.to_string()))?
+                    .port();
+                let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+                let handle = Arc::new(std::sync::Mutex::new(None));
+                let current = handle.clone();
+                let server = tokio::spawn(async move {
+                    while let Ok((socket, _)) = listener.accept().await {
+                        let cfg = ibkit_fix::SessionConfig::acceptor("IB", "CLIENT");
+                        let store = Box::new(ibkit_fix::MemoryStore::default());
+                        let (h, mut session) = match &acceptor {
+                            Some(acceptor) => match acceptor.accept(socket).await {
+                                Ok(stream) => ibkit_fix::run(stream, cfg, store),
+                                Err(_) => continue,
+                            },
+                            None => ibkit_fix::run(socket, cfg, store),
+                        };
+                        *current.lock().expect("fake FIX lock") = Some(h);
+                        while let Some(e) = session.recv().await {
+                            if tx.send(e).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                });
+                Ok(FakeFix {
+                    port,
+                    events: tokio::sync::Mutex::new(events),
+                    handle,
+                    server,
+                })
+            })
+        })
+    }
+
+    #[getter]
+    fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The next application message from the client as `(msg_type,
+    /// fields)`, or `None` when none arrives within `timeout` seconds.
+    #[pyo3(signature = (timeout = 5.0))]
+    fn next(&self, py: Python<'_>, timeout: f64) -> Option<(String, Vec<(u32, String)>)> {
+        py.detach(|| {
+            get_runtime().block_on(async {
+                let mut events = self.events.lock().await;
+                let wait = async {
+                    loop {
+                        match events.recv().await {
+                            Some(ibkit_fix::FixEvent::App(m)) => {
+                                return Some((m.msg_type, m.fields));
+                            }
+                            Some(_) => {}
+                            None => return None,
+                        }
+                    }
+                };
+                tokio::time::timeout(Duration::from_secs_f64(timeout.max(0.0)), wait)
+                    .await
+                    .ok()
+                    .flatten()
+            })
+        })
+    }
+
+    /// Send one application message to the client.
+    fn send(&self, msg_type: &str, fields: Vec<(u32, String)>) -> PyResult<()> {
+        let mut m = ibkit_fix::Message::new(msg_type);
+        m.fields = fields;
+        let handle = self.handle.lock().expect("fake FIX lock");
+        let handle = handle.as_ref().ok_or_else(|| {
+            ConnectionError::new_err(
+                "no client is connected to the fake FIX acceptor; connect one first",
+            )
+        })?;
+        handle
+            .send(m)
+            .map_err(|e| ConnectionError::new_err(e.to_string()))
+    }
+
+    /// Drop the client's connection and wait until the session has ended.
+    fn drop_connection(&self, py: Python<'_>) {
+        self.handle.lock().expect("fake FIX lock").take();
+        py.detach(|| {
+            get_runtime().block_on(async {
+                let mut events = self.events.lock().await;
+                let ended = async {
+                    while !matches!(
+                        events.recv().await,
+                        Some(ibkit_fix::FixEvent::Disconnected(_)) | None
+                    ) {}
+                };
+                let _ = tokio::time::timeout(Duration::from_secs(5), ended).await;
+            })
+        });
+    }
+
+    /// Stop accepting connections.
+    fn close(&self) {
+        self.server.abort();
+        self.handle.lock().expect("fake FIX lock").take();
+    }
+}
+
+/// The serde form of the default TWS wire types, by the names of
+/// `cargo run -p ibkit --example dump_defaults`, plus `TagValue` and each
+/// `OrderCondition` kind. The field parity test of `ibkit.models` reads it.
+#[pyfunction]
+fn tws_defaults(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    use ibkit::compat::ib_async::*;
+    let condition = |c: OrderCondition| serde_json::to_value(c).expect("condition");
+    let text = String::new;
+    let types = serde_json::json!({
+        "Contract": Contract::default(),
+        "ComboLeg": ComboLeg::default(),
+        "DeltaNeutralContract": DeltaNeutralContract::default(),
+        "ContractDetails": ContractDetails::default(),
+        "ContractDescription": ContractDescription::default(),
+        "IneligibilityReason": IneligibilityReason::default(),
+        "Order": Order::default(),
+        "OrderState": OrderState::default(),
+        "OrderAllocation": OrderAllocation::default(),
+        "OrderComboLeg": OrderComboLeg::default(),
+        "SoftDollarTier": SoftDollarTier::default(),
+        "Execution": Execution::default(),
+        "CommissionReport": CommissionReport::default(),
+        "Fill": Fill::default(),
+        "TagValue": TagValue::default(),
+        "PriceCondition": condition(OrderCondition::Price {
+            conjunction: text(), is_more: false, price: 0.0, con_id: 0, exch: text(), trigger_method: 0,
+        }),
+        "TimeCondition": condition(OrderCondition::Time { conjunction: text(), is_more: false, time: text() }),
+        "MarginCondition": condition(OrderCondition::Margin { conjunction: text(), is_more: false, percent: 0 }),
+        "ExecutionCondition": condition(OrderCondition::Execution {
+            conjunction: text(), sec_type: text(), exch: text(), symbol: text(),
+        }),
+        "VolumeCondition": condition(OrderCondition::Volume {
+            conjunction: text(), is_more: false, volume: 0, con_id: 0, exch: text(),
+        }),
+        "PercentChangeCondition": condition(OrderCondition::PercentChange {
+            conjunction: text(), is_more: false, change_percent: 0.0, con_id: 0, exch: text(),
+        }),
+    });
+    to_py(py, &types)
 }
 
 /// Version of the Rust extension.
@@ -2607,20 +2129,36 @@ fn _ibkit(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ScanCore>()?;
     m.add_class::<PnLCore>()?;
     m.add_class::<PnLSingleCore>()?;
-    m.add_class::<WebCore>()?;
-    m.add_class::<WsCore>()?;
-    m.add_class::<FixCore>()?;
     m.add_class::<FakeTws>()?;
     m.add_class::<GatewayCore>()?;
     m.add_class::<GatewayEventsCore>()?;
-    m.add_function(wrap_pyfunction!(fix_new_order_single, m)?)?;
-    m.add_function(wrap_pyfunction!(fix_option_exercise, m)?)?;
-    m.add_function(wrap_pyfunction!(fix_cancel_replace, m)?)?;
-    m.add_function(wrap_pyfunction!(fix_cancel_request, m)?)?;
-    m.add_function(wrap_pyfunction!(fix_order_status_request, m)?)?;
-    m.add_function(wrap_pyfunction!(fix_new_order_multileg, m)?)?;
-    m.add_function(wrap_pyfunction!(fix_multileg_cancel_replace, m)?)?;
-    m.add_function(wrap_pyfunction!(fix_allocation_instruction, m)?)?;
+    m.add_class::<client::SdkClientCore>()?;
+    m.add_class::<client::QuoteStreamCore>()?;
+    m.add_class::<client::SdkTradeCore>()?;
+    m.add_class::<client::TradeUpdatesCore>()?;
+    m.add_class::<client::DepthStreamCore>()?;
+    m.add_class::<client::PnlStreamCore>()?;
+    m.add_class::<client::TickStreamCore>()?;
+    m.add_class::<client::BarStreamCore>()?;
+    m.add_class::<client::ScanStreamCore>()?;
+    m.add_class::<client::BulletinStreamCore>()?;
+    m.add_class::<client::DisplayGroupStreamCore>()?;
+    m.add_class::<client::DisplayGroupHandleCore>()?;
+    m.add_class::<client::AccountValueStreamCore>()?;
+    m.add_class::<client::AccountUpdateStreamCore>()?;
+    m.add_class::<client::PositionStreamCore>()?;
+    m.add_class::<client::ModelPositionStreamCore>()?;
+    m.add_class::<client::NewsTickStreamCore>()?;
+    m.add_class::<client::OrderBoundStreamCore>()?;
+    m.add_class::<fix::FixClientCore>()?;
+    m.add_class::<fix::FixTradeCore>()?;
+    m.add_class::<fix::FixFeedCore>()?;
+    m.add_class::<FakeFix>()?;
+    m.add_class::<web::WebClientCore>()?;
+    m.add_class::<web::KeepAliveCore>()?;
+    m.add_class::<web::WebStreamCore>()?;
+    m.add_function(wrap_pyfunction!(fix::fix_order, m)?)?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
+    m.add_function(wrap_pyfunction!(tws_defaults, m)?)?;
     Ok(())
 }

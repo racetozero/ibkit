@@ -6,17 +6,18 @@
 [![Downloads](https://img.shields.io/github/downloads/racetozero/ibkit/total)](https://github.com/racetozero/ibkit/releases)
 [![crates.io](https://img.shields.io/crates/v/ibkit?label=crates.io)](https://crates.io/crates/ibkit)
 [![npm](https://img.shields.io/npm/v/%40ibkit%2Fnode?label=npm)](https://www.npmjs.com/package/@ibkit/node)
-[![PyPI](https://img.shields.io/pypi/v/ibkit?label=PyPI)](https://pypi.org/project/ibkit/)
-[![Python](https://img.shields.io/pypi/pyversions/ibkit)](https://pypi.org/project/ibkit/)
+[![PyPI](https://img.shields.io/pypi/v/ibkit-sdk?label=PyPI)](https://pypi.org/project/ibkit-sdk/)
+[![Python](https://img.shields.io/pypi/pyversions/ibkit-sdk)](https://pypi.org/project/ibkit-sdk/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](#license)
 
 **Trade with Interactive Brokers from Python, TypeScript or Rust, and keep IB
 Gateway logged in without touching it.**
 
 ibkit is a fast Interactive Brokers client with a Rust core. It speaks all three
-IBKR APIs (the TWS socket API, the Web API and FIX) and gives Python the
-[ib_async](https://github.com/ib-api-reloaded/ib_async) API you already know, so
-most programs move over by changing one import.
+IBKR APIs (the TWS socket API, the Web API and FIX) with one modern API in
+Python, TypeScript and Rust. It also includes the
+[ib_async](https://github.com/ib-api-reloaded/ib_async) API, so existing
+programs move over by changing one import.
 
 It also ships `ibkit`, a command that starts IB Gateway, logs in (including the
 second factor), answers its dialogs, and brings it back after restarts,
@@ -33,7 +34,6 @@ and approve the login on your phone. Gateway is then ready for your code on port
 <img width="1822" height="1185" alt="image" src="https://github.com/user-attachments/assets/23306746-071b-4f9c-8208-26cf051cd30f" />
 <img width="1822" height="1185" alt="image" src="https://github.com/user-attachments/assets/9b94acb3-b3e6-4a01-866b-a2d342c12b60" />
 <img width="746" height="596" alt="image" src="https://github.com/user-attachments/assets/4e0e9e21-259d-4a2b-bb70-ffe6815597ab" />
-
 
 ## Install
 
@@ -63,7 +63,7 @@ place.
 ### The SDKs
 
 ```sh
-uv add ibkit            # Python 3.11+ (or pip install ibkit)
+uv add ibkit-sdk        # Python 3.11+, `import ibkit` (or pip install ibkit-sdk)
 bun add @ibkit/node     # Node.js 22+ and Bun (or npm install @ibkit/node)
 cargo add ibkit         # Rust
 ```
@@ -73,14 +73,23 @@ else to build.
 
 ## Why ibkit
 
-- **Your ib_async code keeps working.** The Python package has ib_async's
+- **A modern API.** Typed results, errors that say what to fix, streams that
+  clean up after themselves, and the same shape in Python, TypeScript and Rust.
+  Python has a sync and an asyncio client with the same methods.
+- **Your ib_async code keeps working.** `ibkit.compat.ib_async` has ib_async's
   classes, method names, arguments and events, sync and asyncio.
 - **Fast.** The Rust core decodes 21.9 million tick messages per second, about
   ten times ib_async's decoder ([numbers](#performance)).
-- **Always current.** `Trade` and `Ticker` fields are read from the core when
+- **Always current.** A `Trade` reads its status and fills from the core when
   you access them, so there is never a stale copy.
-- **All of IBKR.** The TWS API up to server version 226 (text and protobuf), every
-  Web API endpoint with OAuth 1.0a and 2.0, and FIX 4.2 with IB's order tags.
+- **All of IBKR, checked by CI.** Every request and callback of IB's
+  official TWS API client (1052.01, server versions up to 226, text and
+  protobuf), every operation and WebSocket topic of IBKR's Web API reference
+  (2.41.0, with OAuth 1.0a and 2.0) and every message and IB tag of IBKR's
+  FIX manual (2025-001) is mapped to where you reach it in Python, TypeScript
+  and Rust. [`api-map/`](api-map) lists each one; the few that ibkit sends
+  for you or does not offer say why. `scripts/check_api_map.py` fails CI when
+  a mapped method is missing in any language.
 - **One API in three languages.** Python, TypeScript and Rust share one core, the
   same objects and the same error kinds.
 - **Gateway that stays up.** `ibkit gateway` logs in, enters TOTP codes or waits
@@ -95,37 +104,58 @@ Start TWS or IB Gateway with the API turned on (or let
 [`ibkit gateway`](#automate-ib-gateway) do it), then connect. The examples use
 TWS's paper port 7497; IB Gateway's paper port is 4002.
 
+The API has the same shape in every language. A connection has a part for
+each thing you do: `contracts` finds the one contract you mean and its option
+chains, `market` gives quotes, depth, tick-by-tick data and bars, `history`
+gives historical bars, ticks and schedules, `orders` places, previews and
+lists orders, and `account` gives positions, values and P&L. `scanner`,
+`news`, `advisor`, `wsh` and `display_groups` cover the rest of TWS. Calls
+that TWS can keep updating also have a stream form (account values,
+positions, summaries, P&L, news ticks). Each placed order is a `Trade` that
+you can wait on, follow, modify (any order field) and cancel, with its fills,
+commission reports and TWS's order state.
+Errors that TWS reports for a call fail that call, with the TWS code; absent
+values are `None` or `null`, never NaN; times are UTC date-times.
+
 ### Python
 
 ```python
-from ibkit import IB, Stock, LimitOrder, util
+import ibkit
+from ibkit import Order, Side
 
-ib = IB()
-ib.connect('127.0.0.1', 7497, clientId=1)
+with ibkit.connect(port=7497, client_id=1) as ib:
+    aapl = ib.contracts.stock('AAPL')          # ContractNotFoundError, AmbiguousContractError
+    quote = ib.market.quote(aapl)
+    print(quote.bid, quote.ask, quote.mid)
 
-aapl = Stock('AAPL', 'SMART', 'USD')
-ib.qualifyContracts(aapl)                 # fills conId in place
+    with ib.market.stream(aapl) as quotes:    # cancelled when the block ends
+        for quote in quotes:
+            print(quote.last)
+            break
 
-ticker = ib.reqMktData(aapl)              # live: attributes always current
-ib.sleep(2)
-print(ticker.bid, ticker.ask, ticker.marketPrice())
-
-bars = ib.reqHistoricalData(aapl, '', '5 D', '1 hour', 'TRADES', useRTH=True)
-print(util.df(bars).tail())               # needs pandas
-
-trade = ib.placeOrder(aapl, LimitOrder('BUY', 100, 150.0))
-trade.filledEvent += lambda t: print('filled', t.orderStatus.avgFillPrice)
-while not trade.isDone():
-    ib.waitOnUpdate()
+    trade = ib.orders.place(aapl, Order.limit(Side.BUY, 100, 150.0))
+    trade.modify(limit_price=149.5)
+    print(trade.wait(timeout=30))             # TradeStatus.FILLED; OrderRejectedError
 ```
 
-Every call that waits for IB also has a coroutine form
-(`await ib.connectAsync(...)`, `await ib.qualifyContractsAsync(...)`, ...).
-Events such as `ib.orderStatusEvent`, `trade.fillEvent` and `ticker.updateEvent`
-support `+=`, `-=` and `await`. [Python guide](crates/ibkit-py/README.md).
+The asyncio client has the same methods as coroutines:
 
-**Coming from ib_async?** Change `from ib_async import ...` to
-`from ibkit import ...`. The differences are small:
+```python
+async with ibkit.connect_async(port=7497, client_id=1) as ib:
+    aapl = await ib.contracts.stock('AAPL')
+    async with ib.market.stream(aapl) as quotes:
+        async for quote in quotes:
+            print(quote.mid)
+```
+
+The sync client does not need an event loop, so it also works in notebooks and
+scripts. Blocking waits release the GIL and stop on Ctrl-C.
+[Python guide](crates/ibkit-py/README.md).
+
+**Coming from ib_async?** The ib_async API is in `ibkit.compat.ib_async`, with
+ib_async's classes, method names, arguments and events. Change
+`from ib_async import ...` to `from ibkit.compat.ib_async import ...`. The
+differences are small:
 
 - Fields of `Trade` and `Ticker` are always current; there is no stale copy.
 - Sizes are floats (as in ib_async). `Order.usePriceMgmtAlgo` defaults to `None`
@@ -137,64 +167,93 @@ support `+=`, `-=` and `await`. [Python guide](crates/ibkit-py/README.md).
 ### TypeScript
 
 ```ts
-import { IB, LimitOrder, Stock } from "@ibkit/node"
+import { connect, Contract, Order } from "@ibkit/node"
 
-const ib = await new IB().connect({ port: 7497, clientId: 1 })
-const [aapl] = await ib.qualifyContracts(Stock("AAPL", "SMART", "USD"))
-const ticker = ib.reqMktData(aapl!)
-ticker.on("update", (t) => console.log(t.bid, t.ask))
-const trade = ib.placeOrder(aapl!, LimitOrder("BUY", 100, 150))
-trade.on("status", (t) => console.log(t.orderStatus.status))
-ib.on("apiError", (reqId, code, message) => console.warn(reqId, code, message))
+await using ib = await connect({ port: 7497, clientId: 1 })
+const aapl = await ib.contracts.stock("AAPL")
+console.log((await ib.market.quote(aapl)).bid)
+
+await using quotes = ib.market.stream(aapl) // cancelled when disposed
+for await (const quote of quotes) {
+  console.log(quote.last)
+  break
+}
+
+const trade = ib.orders.place(aapl, Order.limit("buy", 100, 150))
+console.log(await trade.done({ signal: AbortSignal.timeout(30_000) }))
 ```
 
-The package also has the low-level `Client`, the Web API (`WebClient`,
-`WsClient`, Flex) and FIX. [TypeScript guide](crates/ibkit-node/README.md).
+The Web API is `@ibkit/node/web` and FIX is `@ibkit/node/fix`, in the same
+shape. [TypeScript guide](crates/ibkit-node/README.md).
 
 ### Rust
 
 ```rust
-use ibkit::{IB, Contract, Order, Event};
+use ibkit::{Client, Order, Side};
 
 #[tokio::main]
 async fn main() -> ibkit::Result<()> {
-    let ib = IB::connect("127.0.0.1", 7497, 1).await?;
-    let aapl = ib.qualify_contracts(&[Contract::stock("AAPL", "SMART", "USD")]).await?.remove(0).unwrap();
-    let ticker = ib.req_mkt_data(&aapl, "", false, false, &[])?;
-    let trade = ib.place_order(&aapl, Order::limit("BUY", 100.0, 150.0))?;
-    let mut events = ib.events();
-    while let Ok(event) = events.recv().await {
-        if let Event::Filled(t) = event {
-            println!("filled at {}", t.lock().order_status.avg_fill_price);
-            break;
-        }
+    let ib = Client::connect("127.0.0.1:7497").client_id(1).await?;
+    let aapl = ib.contracts().stock("AAPL").await?;
+
+    let mut quotes = ib.market().stream(&aapl)?; // cancelled when dropped
+    if let Some(quote) = quotes.next().await {
+        println!("mid {:?}", quote?.mid());
     }
-    println!("bid {}", ticker.read().bid);
+
+    let trade = ib.orders().place(&aapl, Order::limit(Side::Buy, 100.0, 150.0))?;
+    println!("{:?}", trade.done().await?);
     Ok(())
 }
 ```
 
+The ib_async-style engine is `ibkit::compat::ib_async::IB`.
+
 ### Web API and FIX
 
-`WebClient` has a named method for every endpoint of IBKR's Web API reference.
-It signs in through the local Client Portal Gateway, OAuth 1.0a or OAuth 2.0,
-and it waits as needed to stay within IBKR's rate limits, so your IP address is
-not blocked. `WsClient` streams market data, orders and P&L, and
-`flex::download` fetches Flex statements.
+The Web API client has a typed method for every operation of IBKR's Web API
+reference, grouped as `session`, `accounts`, `portfolio`, `contracts`,
+`market`, `orders`, `alerts`, `watchlists`, `scanner`, the FA and account
+management groups and more. It signs in through the local Client Portal
+Gateway, OAuth 1.0a or OAuth 2.0, and waits as needed to stay within IBKR's
+rate limits, so your IP address is not blocked. `stream()` is the WebSocket and
+`flex.statement` fetches Flex statements. The models and methods are generated
+from IBKR's OpenAPI documents (`scripts/gen_web_api.py`).
 
-`ibkit_fix` is a complete FIX 4.2 session (TCP or TLS, with resend and recovery)
-with builders for IB's orders, multileg orders, allocations and exercises.
+```python
+from ibkit import web
+
+client = web.connect()                 # the Client Portal Gateway at localhost:5000
+accounts = client.accounts.list().accounts or ()
+positions = client.portfolio.positions(accounts[0], 0)
+```
+
+The FIX client is a FIX 4.2 session (TCP or TLS, with resend and recovery)
+whose orders are `Trade`s, as with TWS, with IB's order types, algos and tags
+as typed builders, plus combos, previews, allocations, exercises and
+bulletins.
+
+```python
+from ibkit import fix
+
+with fix.connect('127.0.0.1', 4101, sender_comp_id='myuser', account='U1234567') as session:
+    order = fix.Order.midpoint_peg('buy', 100, 150.0).algo(fix.Algo.vwap(max_pct_vol=0.1))
+    trade = session.orders.place(fix.Contract.stock('AAPL'), order)
+    print(trade.wait(timeout=30))      # TradeStatus.FILLED, or fix.OrderRejectedError
+```
+
+In Rust they are `ibkit_web::Client` and `ibkit_fix::Client`.
 
 ### Crates
 
-| Crate        | What it does                                                                   |
-| ------------ | ------------------------------------------------------------------------------ |
-| `ibkit`      | The ib_async-style `IB` client: trades, tickers, positions, account values     |
-| `ibkit-tws`  | The TWS wire protocol, every request and server message, and an async client   |
-| `ibkit-web`  | Web API REST endpoints, WebSocket streaming, OAuth 1.0a and 2.0, Flex          |
-| `ibkit-fix`  | FIX 4.2 codec, session layer, TCP/TLS initiator and acceptor, IB order mapping |
-| `ibkit-py`   | The `ibkit` Python package (PyO3)                                              |
-| `ibkit-node` | The `@ibkit/node` package for Node.js and Bun (napi-rs)                        |
+| Crate        | What it does                                                                 |
+| ------------ | ---------------------------------------------------------------------------- |
+| `ibkit`      | The TWS client (every TWS request), plus the ib_async-style engine           |
+| `ibkit-tws`  | The TWS wire protocol, every request and server message, and an async client |
+| `ibkit-web`  | The Web API client (every operation), WebSocket, OAuth 1.0a and 2.0, Flex    |
+| `ibkit-fix`  | The FIX client, FIX 4.2 codec and session layer, TCP/TLS, IB order mapping   |
+| `ibkit-py`   | The `ibkit` Python package (PyO3)                                            |
+| `ibkit-node` | The `@ibkit/node` package for Node.js and Bun (napi-rs)                      |
 
 ## Automate IB Gateway
 
@@ -426,7 +485,7 @@ just node-test   # build the Node addon, type-check, bun test
 just test-all    # Rust, Python and TypeScript
 just fmt         # format and lint everything (prek: rustfmt, clippy, ruff, oxfmt)
 just bench       # throughput numbers
-just gen-python-types   # regenerate python/ibkit/_types.py and ibkit-node/ts/types.ts from the Rust types
+just gen-python-types   # regenerate python/ibkit/compat/ib_async/_types.py and ibkit-node/ts/types.ts from the Rust types
 just jvm         # JVM agent tests (needs JAVA_HOME and a display)
 just tui-check   # drive the `ibkit gateway tui` against a fixture
 just chart-check # helm lint plus config validation of the rendered chart

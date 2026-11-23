@@ -186,6 +186,48 @@ fn place_order_encodes_conditions_algo_and_peg_mid() {
 }
 
 #[test]
+fn peg_best_up_to_mid_is_infinite_on_the_wire_and_a_name_in_json() {
+    let mut o = limit(10.0, 1.25);
+    o.order_type = "PEG BEST".into();
+    o.compete_against_best_offset = Some(CompeteOffset::UpToMid);
+    o.mid_offset_at_whole = 0.01;
+    let mut w = FieldWriter::new();
+    encode::place_order(&mut w, 178, 1, &aapl(), &o).unwrap();
+    let f = fields(&mut w);
+    assert_eq!(
+        &f[f.len() - 3..],
+        ["Infinite", "0.01", ""],
+        "UpToMid sends an infinite offset and the mid offsets"
+    );
+    let json = serde_json::to_value(&o).unwrap();
+    assert_eq!(json["competeAgainstBestOffset"], "upToMid");
+    let back: Order = serde_json::from_value(json).unwrap();
+    assert_eq!(
+        back.compete_against_best_offset,
+        Some(CompeteOffset::UpToMid)
+    );
+    let offset: Order =
+        serde_json::from_value(serde_json::json!({"competeAgainstBestOffset": 0.02})).unwrap();
+    assert_eq!(
+        offset.compete_against_best_offset,
+        Some(CompeteOffset::Offset(0.02))
+    );
+    assert_eq!(
+        serde_json::to_value(Order::default()).unwrap()["competeAgainstBestOffset"],
+        serde_json::Value::Null
+    );
+    let err =
+        serde_json::from_value::<Order>(serde_json::json!({"competeAgainstBestOffset": "mid"}))
+            .unwrap_err();
+    assert!(err.to_string().contains("\"upToMid\""), "{err}");
+    assert_eq!(
+        CompeteOffset::from_tws(f64::INFINITY),
+        Some(CompeteOffset::UpToMid)
+    );
+    assert_eq!(CompeteOffset::from_tws(UNSET_DOUBLE), None);
+}
+
+#[test]
 fn req_mkt_data_layout() {
     let mut w = FieldWriter::new();
     let opts = [TagValue::new("a", "b")];

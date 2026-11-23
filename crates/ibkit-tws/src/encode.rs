@@ -440,9 +440,8 @@ pub fn place_order(
         }
         if is_peg_best(&o.order_type) {
             w.int_max(o.min_compete_size);
-            w.f64_max(o.compete_against_best_offset);
-            if o.compete_against_best_offset == crate::consts::COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID
-            {
+            w.f64_max(CompeteOffset::to_tws(o.compete_against_best_offset));
+            if o.compete_against_best_offset == Some(CompeteOffset::UpToMid) {
                 send_mid_offsets = true;
             }
         } else if is_peg_mid(&o.order_type) {

@@ -15,10 +15,17 @@ description = "Node.js and Bun bindings for ibkit (TWS API, Web API, FIX)"
 crate-type = ["cdylib"]
 
 [dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["serde"] }
 ibkit = { path = "../ibkit" }
 ibkit-fix = { path = "../ibkit-fix" }
 ibkit-web = { path = "../ibkit-web" }
-napi = { version = "2", default-features = false, features = ["napi8", "tokio_rt", "serde-json", "async"] }
+napi = { version = "2", default-features = false, features = [
+  "napi8",
+  "tokio_rt",
+  "serde-json",
+  "async",
+] }
 napi-derive = "2"
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }

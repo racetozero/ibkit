@@ -8,6 +8,78 @@
 use crate::consts::{UNSET_DOUBLE, UNSET_INTEGER};
 use serde::{Deserialize, Serialize};
 
+/// How far a peg-to-best order may move to compete with better orders
+/// (`competeAgainstBestOffset`). JSON: the offset as a number, or
+/// `"upToMid"`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CompeteOffset {
+    /// A price offset.
+    Offset(f64),
+    /// Compete up to the midpoint; TWS sends it as an infinite offset.
+    UpToMid,
+}
+
+impl CompeteOffset {
+    /// The TWS wire value: unset, the offset, or infinity for `UpToMid`.
+    pub fn to_tws(offset: Option<Self>) -> f64 {
+        match offset {
+            None => UNSET_DOUBLE,
+            Some(Self::Offset(v)) => v,
+            Some(Self::UpToMid) => crate::consts::COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID,
+        }
+    }
+
+    /// The offset of the TWS wire value `v`.
+    pub fn from_tws(v: f64) -> Option<Self> {
+        if v == UNSET_DOUBLE {
+            None
+        } else if v == crate::consts::COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID {
+            Some(Self::UpToMid)
+        } else {
+            Some(Self::Offset(v))
+        }
+    }
+}
+
+impl CompeteOffset {
+    /// Reads `null`, a number or `"upToMid"`. The TWS values of the
+    /// ib_async-style API also read: `UNSET_DOUBLE` as unset and infinity as
+    /// [`CompeteOffset::UpToMid`].
+    fn deserialize_field<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        Ok(match Option::<Self>::deserialize(d)? {
+            Some(Self::Offset(v)) => Self::from_tws(v),
+            other => other,
+        })
+    }
+}
+
+impl Serialize for CompeteOffset {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Offset(v) => s.serialize_f64(*v),
+            Self::UpToMid => s.serialize_str("upToMid"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for CompeteOffset {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Offset(f64),
+            Named(String),
+        }
+        match Wire::deserialize(d)? {
+            Wire::Offset(v) => Ok(Self::Offset(v)),
+            Wire::Named(name) if name == "upToMid" => Ok(Self::UpToMid),
+            Wire::Named(name) => Err(serde::de::Error::custom(format!(
+                "competeAgainstBestOffset got {name:?}; give a price offset (a number) or \"upToMid\""
+            ))),
+        }
+    }
+}
+
 /// A tag/value pair, used for algo parameters and option lists.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TagValue {
@@ -434,7 +506,8 @@ pub struct Order {
     pub manual_order_time: String,
     pub min_trade_qty: i32,
     pub min_compete_size: i32,
-    pub compete_against_best_offset: f64,
+    #[serde(deserialize_with = "CompeteOffset::deserialize_field")]
+    pub compete_against_best_offset: Option<CompeteOffset>,
     pub mid_offset_at_whole: f64,
     pub mid_offset_at_half: f64,
     pub customer_account: String,
@@ -599,7 +672,7 @@ impl Default for Order {
             manual_order_time: String::new(),
             min_trade_qty: UNSET_INTEGER,
             min_compete_size: UNSET_INTEGER,
-            compete_against_best_offset: UNSET_DOUBLE,
+            compete_against_best_offset: None,
             mid_offset_at_whole: UNSET_DOUBLE,
             mid_offset_at_half: UNSET_DOUBLE,
             customer_account: String::new(),
@@ -1223,7 +1296,7 @@ impl Contract {
 
 /// Constructors for common order types (ib_async `LimitOrder`, ...).
 impl Order {
-    pub fn limit(action: &str, quantity: f64, limit_price: f64) -> Order {
+    pub fn limit(action: impl Into<String>, quantity: f64, limit_price: f64) -> Order {
         Order {
             order_type: "LMT".into(),
             action: action.into(),
@@ -1232,7 +1305,7 @@ impl Order {
             ..Default::default()
         }
     }
-    pub fn market(action: &str, quantity: f64) -> Order {
+    pub fn market(action: impl Into<String>, quantity: f64) -> Order {
         Order {
             order_type: "MKT".into(),
             action: action.into(),
@@ -1240,7 +1313,7 @@ impl Order {
             ..Default::default()
         }
     }
-    pub fn stop(action: &str, quantity: f64, stop_price: f64) -> Order {
+    pub fn stop(action: impl Into<String>, quantity: f64, stop_price: f64) -> Order {
         Order {
             order_type: "STP".into(),
             action: action.into(),
@@ -1249,7 +1322,12 @@ impl Order {
             ..Default::default()
         }
     }
-    pub fn stop_limit(action: &str, quantity: f64, limit_price: f64, stop_price: f64) -> Order {
+    pub fn stop_limit(
+        action: impl Into<String>,
+        quantity: f64,
+        limit_price: f64,
+        stop_price: f64,
+    ) -> Order {
         Order {
             order_type: "STP LMT".into(),
             action: action.into(),

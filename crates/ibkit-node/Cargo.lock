@@ -124,6 +124,7 @@ checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
  "num-traits",
+ "serde",
  "windows-link",
 ]
 
@@ -562,6 +563,8 @@ dependencies = [
 name = "ibkit"
 version = "0.0.1"
 dependencies = [
+ "chrono",
+ "chrono-tz",
  "ibkit-tws",
  "parking_lot",
  "serde",
@@ -581,7 +584,9 @@ dependencies = [
  "ibkit-tws",
  "itoa",
  "memchr",
+ "parking_lot",
  "ryu",
+ "serde",
  "thiserror",
  "tokio",
  "tokio-rustls",
@@ -592,6 +597,8 @@ dependencies = [
 name = "ibkit-node"
 version = "0.0.1"
 dependencies = [
+ "base64 0.22.1",
+ "chrono",
  "ibkit",
  "ibkit-fix",
  "ibkit-web",

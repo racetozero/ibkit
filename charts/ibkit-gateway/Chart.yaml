@@ -3,4 +3,4 @@ name: ibkit-gateway
 description: IB Gateway with a native Rust controller
 type: application
 version: 0.0.1
-appVersion: "0.0.1"
+appVersion: '0.0.1'

@@ -3,7 +3,8 @@
 //! It accepts connections on
 //! `127.0.0.1:<random port>`, performs the server side of the handshake,
 //! answers START_API with `nextValidId` and `managedAccounts`, records every
-//! request, and answers requests through a user supplied responder.
+//! request, and answers requests through a user supplied responder. The
+//! responder sees START_API too; its answers follow the two above.
 //!
 //! From server version 201 frames carry a raw 4-byte message id. A protobuf
 //! message is represented as the fields `[id, "protobuf", <payload as hex>]`,
@@ -24,7 +25,8 @@ macro_rules! tws_msg {
     ($($x:expr),* $(,)?) => { vec![$($x.to_string()),*] };
 }
 
-/// Maps one request (its fields, message id first) to the frames to send back.
+/// Maps one request (its fields, message id first, START_API included) to the
+/// frames to send back.
 pub type Responder = Arc<dyn Fn(&[String]) -> Vec<Vec<String>> + Send + Sync>;
 
 /// Fields of a protobuf message: `[id, "protobuf", hex]`.
@@ -123,6 +125,7 @@ impl Default for FakeTwsConfig {
 pub struct FakeTws {
     pub addr: SocketAddr,
     requests: mpsc::UnboundedReceiver<Vec<String>>,
+    handshake: Arc<std::sync::Mutex<Option<String>>>,
     push: broadcast::Sender<Vec<u8>>,
     server_version: i32,
 }
@@ -142,6 +145,8 @@ impl FakeTws {
         let (req_tx, requests) = mpsc::unbounded_channel();
         let (push, _) = broadcast::channel::<Vec<u8>>(4096);
         let push2 = push.clone();
+        let handshake = Arc::new(std::sync::Mutex::new(None));
+        let handshake2 = handshake.clone();
         let server_version = config.server_version;
         tokio::spawn(async move {
             while let Ok((sock, _)) = listener.accept().await {
@@ -149,6 +154,7 @@ impl FakeTws {
                 let responder = responder.clone();
                 let req_tx = req_tx.clone();
                 let mut push_rx = push2.subscribe();
+                let handshake = handshake2.clone();
                 tokio::spawn(async move {
                     let _ = sock.set_nodelay(true);
                     let (mut rd, mut wr) = sock.into_split();
@@ -164,6 +170,8 @@ impl FakeTws {
                         while let Ok(Some(p)) = fb.next_frame() {
                             let payload = p.to_vec();
                             if !started && payload.starts_with(b"v") {
+                                *handshake.lock().unwrap() =
+                                    Some(String::from_utf8_lossy(&payload).into_owned());
                                 let hello = frame(&crate::tws_msg![
                                     config.server_version,
                                     "20260108 12:00:00 EST"
@@ -183,10 +191,9 @@ impl FakeTws {
                                     &crate::tws_msg![9, 1, config.next_valid_id],
                                 ));
                                 out.extend(frame_for(v, &crate::tws_msg![15, 1, config.accounts]));
-                            } else {
-                                for resp in responder(&fields) {
-                                    out.extend(frame_for(v, &resp));
-                                }
+                            }
+                            for resp in responder(&fields) {
+                                out.extend(frame_for(v, &resp));
                             }
                             let _ = req_tx.send(fields);
                             if !out.is_empty() && wr.write_all(&out).await.is_err() {
@@ -211,9 +218,16 @@ impl FakeTws {
         FakeTws {
             addr,
             requests,
+            handshake,
             push,
             server_version,
         }
+    }
+
+    /// The version range and connect options of the last client handshake,
+    /// such as `"v100..178 +PACEAPI"`.
+    pub fn handshake(&self) -> Option<String> {
+        self.handshake.lock().unwrap().clone()
     }
 
     pub fn port(&self) -> u16 {

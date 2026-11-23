@@ -8,6 +8,10 @@
     "url": "git+https://github.com/racetozero/ibkit.git",
     "directory": "crates/ibkit-node"
   },
+  "files": [
+    "dist",
+    "native"
+  ],
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -19,19 +23,20 @@
     "./gateway": {
       "types": "./dist/gateway.d.ts",
       "import": "./dist/gateway.js"
+    },
+    "./fix": {
+      "types": "./dist/fix.d.ts",
+      "import": "./dist/fix.js"
+    },
+    "./web": {
+      "types": "./dist/web.d.ts",
+      "import": "./dist/web.js"
     }
-  },
-  "files": [
-    "dist",
-    "ibkit.node"
-  ],
-  "engines": {
-    "node": ">=22"
   },
   "scripts": {
     "build:native": "bun build.ts",
     "build:native:debug": "bun build.ts --debug",
-    "build:ts": "bun build ts/index.ts ts/gateway.ts --target node --format esm --splitting --outdir dist --external ./ibkit.node && tsc -p tsconfig.json --emitDeclarationOnly",
+    "build:ts": "bun build ts/index.ts ts/gateway.ts ts/fix.ts ts/web.ts --target node --format esm --splitting --root ts --outdir dist --external ./ibkit.node && tsc -p tsconfig.json --emitDeclarationOnly",
     "build": "bun run build:native && bun run build:ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "bun test"
@@ -40,5 +45,8 @@
     "@types/bun": "1.2.20",
     "@types/node": "22.15.21",
     "typescript": "5.8.3"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

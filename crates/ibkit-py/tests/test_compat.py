@@ -8,7 +8,7 @@ import dataclasses
 import datetime as dt
 import math
 
-from ibkit import (
+from ibkit.compat.ib_async import (
     IB,
     IBC,
     ConnectionStats,
@@ -20,7 +20,7 @@ from ibkit import (
     WshEventData,
     util,
 )
-from ibkit._types import TickData
+from ibkit.compat.ib_async._types import UNSET_DOUBLE, Order, TickData
 
 T0 = dt.datetime(2026, 1, 2, tzinfo=dt.UTC)
 
@@ -186,125 +186,6 @@ def test_defaults_stats_numeric_timeout_and_wsh(tws) -> None:
         ib.disconnect()
 
 
-def test_web_oauth2_and_new_endpoints_against_local_server() -> None:
-    import http.server
-    import json
-    import threading
-
-    import pytest
-    from ibkit import OAuth2Config, WebClient
-
-    seen: list[tuple[str, str, object]] = []
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def _answer(self) -> None:
-            length = int(self.headers.get('Content-Length') or 0)
-            raw = self.rfile.read(length) if length else b''
-            seen.append((self.command, self.path, json.loads(raw) if raw else None))
-            body = b'{}'
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        do_GET = do_POST = do_PUT = do_DELETE = _answer
-
-        def log_message(self, *_args: object) -> None:
-            pass
-
-    server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    base = f'http://127.0.0.1:{server.server_port}/v1/api'
-    try:
-        web = WebClient(base)
-        web.activateAlert('DU1', 9, False)
-        web.forecastMarket(766914406, 'FORECASTX')
-        web.fyiSetEmailDelivery(True)
-        web.paSummary(['DU1'])
-        assert seen == [
-            (
-                'POST',
-                '/v1/api/iserver/account/DU1/alert/activate',
-                {'alertId': 9, 'alertActive': 0},
-            ),
-            (
-                'GET',
-                '/v1/api/forecast/contract/market?underlyingConid=766914406&exchange=FORECASTX',
-                None,
-            ),
-            ('PUT', '/v1/api/fyi/deliveryoptions/email?enabled=true', None),
-            ('POST', '/v1/api/pa/summary', {'acctIds': ['DU1']}),
-        ]
-        oauth2 = WebClient(
-            base, oauth2=OAuth2Config('client', 'kid', 'user', 'not a key', '1.2.3.4')
-        )
-        with pytest.raises(ValueError, match='call oauth2_init'):
-            oauth2.accounts()
-        with pytest.raises(Exception, match='PEM text of the key'):
-            oauth2.oauth2Init()
-    finally:
-        server.shutdown()
-
-
-def test_fix_builders_and_tls_option() -> None:
-    import pytest
-    from ibkit import FixSession, Option
-    from ibkit.fix import (
-        allocationInstruction,
-        cancelRequest,
-        multilegCancelReplace,
-        newOrderMultileg,
-        orderStatusRequest,
-    )
-
-    call = Option('AAPL', '20261218', 200, 'C', 'SMART', currency='USD')
-    put = Option('AAPL', '20261218', 190, 'P', 'SMART', currency='USD')
-    combo = Stock('AAPL', 'SMART', 'USD')
-    order = LimitOrder('BUY', 1, 1.25, account='U1')
-    fields = dict(
-        newOrderMultileg('C1', combo, [(call, 1, 'BUY'), (put, 1, 'SELL', 'C')], order)
-    )
-    assert (fields[555], fields[167], fields[44], fields[21]) == (
-        '2',
-        'MULTILEG',
-        '1.25',
-        '2',
-    )
-    ac = dict(multilegCancelReplace('C1', 'C2', combo, order))
-    assert (ac[41], ac[11], ac[1]) == ('C1', 'C2', 'U1')
-    alloc = allocationInstruction(
-        'A1', 'F1', call, 'BUY', 10, 1.5, '20260102', [('U1', 6), ('U2', 4)]
-    )
-    assert [f for f in alloc if f[0] in (79, 80, 153)] == [
-        (79, 'U1'),
-        (80, '6'),
-        (153, '1.5'),
-        (79, 'U2'),
-        (80, '4'),
-        (153, '1.5'),
-    ]
-    with pytest.raises(ValueError, match='refAllocId|ref_alloc_id'):
-        allocationInstruction(
-            'A2', 'F1', call, 'BUY', 10, 1.5, '20260102', [], 'cancel'
-        )
-    assert orderStatusRequest('U1') == [(1, 'U1'), (11, '*')]
-    from ibkit import Future
-    from ibkit.fix import newOrderSingle, optionExercise
-
-    es = Future('ES', '202612', 'CME', currency='USD')
-    fut = LimitOrder('BUY', 1, 6000, account='U1', manualOrderIndicator=0, extOperator='bot1')
-    with pytest.raises(ValueError, match='sender_location_id'):
-        newOrderSingle('F1', es, fut)
-    f = dict(newOrderSingle('F2', es, fut, senderLocationId='US,NY', parentClOrdId='P1'))
-    assert (f[142], f[6107], f[1028], f[8089]) == ('US,NY', 'P1', 'N', 'bot1')
-    ex = dict(optionExercise('X1', call, order, 'exercise', True))
-    assert (ex[6809], ex[8012]) == ('1', '1')
-    assert dict(cancelRequest('C1', 'C3', 'U1', call, 'BUY', 1))[1] == 'U1'
-    with pytest.raises(ValueError, match='tlsCaFile'):
-        FixSession.connect('127.0.0.1', 9, 'ME', tlsCaFile='/no/such/file.pem')
-
-
 def test_ib_against_a_protobuf_server() -> None:
     from ibkit import _ibkit
 
@@ -366,3 +247,11 @@ def test_ib_against_a_protobuf_server() -> None:
     finally:
         ib.disconnect()
         server.close()
+
+
+def test_compete_offset_keeps_the_ib_async_float() -> None:
+    # The core sends null, a number or "upToMid"; ib_async code reads a float.
+    assert Order().competeAgainstBestOffset == UNSET_DOUBLE
+    for wire, expected in ((None, UNSET_DOUBLE), ('upToMid', math.inf), (0.02, 0.02)):
+        order = util.from_dict('Order', {'competeAgainstBestOffset': wire})
+        assert order.competeAgainstBestOffset == expected

@@ -1,8 +1,8 @@
 [workspace]
 members = ["cargo:."]
 # One release app: the ibkit binary and, as the package's library, the JVM
-# agent it loads into Gateway. The library crates and SDKs are published by
-# .github/workflows/publish-packages.yml.
+# agent it loads into Gateway. The library crates, the SDKs, the image and
+# the chart are published by hand-written jobs in .github/workflows/release.yml.
 packages = ["ibkit-cli"]
 
 # Config for 'dist'
@@ -11,9 +11,9 @@ packages = ["ibkit-cli"]
 cargo-dist-version = "0.32.0"
 # CI backends to support
 ci = "github"
-# release.yml carries a hand-edited MIT license header, so dist must not
-# insist on its generated copy. Run `dist init` and reapply the header when
-# upgrading dist.
+# The generated workflow has reviewed ibkit overrides, listed in the header of
+# .github/workflows/release.yml. `dist generate` removes them, so review and
+# reapply them after updating dist.
 allow-dirty = ["ci"]
 # Where to host releases
 hosting = "github"
@@ -36,9 +36,9 @@ tap = "racetozero/homebrew-tap"
 # with the formula.
 package-libraries = ["cdylib"]
 install-libraries = ["cdylib"]
-# Publish jobs to run in CI. crates.io, PyPI, npm and GHCR are in
-# publish-packages.yml, a separate workflow on the same tag: PyPI trusted
-# publishing does not work in a reusable workflow, which a dist publish job is.
+# Publish jobs to run in CI. crates.io, PyPI, npm and GHCR are hand-written
+# jobs in release.yml, not dist publish jobs: PyPI trusted publishing does
+# not work in a reusable workflow, which a dist custom publish job is.
 publish-jobs = ["homebrew"]
 # The archive format to use for non-windows builds (defaults .tar.xz)
 unix-archive = ".tar.gz"
@@ -57,3 +57,11 @@ github-release = "announce"
 # Whether to enable GitHub Attestations
 github-attestations = true
 github-attestations-phase = "announce"
+
+# Pin generated workflow dependencies to immutable commits. The comments record
+# the readable release that each commit represents.
+[dist.github-action-commits]
+"actions/checkout" = "3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+"actions/upload-artifact" = "043fb46d1a93c77aae656e7c1c64a875d1fc6a0a" # v7.0.1
+"actions/download-artifact" = "3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c" # v8.0.1
+"actions/attest" = "1e69f48acb82d1966a394da916b4c1698aa569d6" # v4.2.2

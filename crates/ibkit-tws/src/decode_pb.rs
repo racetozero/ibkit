@@ -371,10 +371,9 @@ fn order(order_id: i32, contract_msg: &PbMsg<'_>, m: &PbMsg<'_>) -> Order {
     m.set_bool(f::AUTO_CANCEL_PARENT, &mut o.auto_cancel_parent);
     m.set_i32(f::MIN_TRADE_QTY, &mut o.min_trade_qty);
     m.set_i32(f::MIN_COMPETE_SIZE, &mut o.min_compete_size);
-    m.set_f64(
-        f::COMPETE_AGAINST_BEST_OFFSET,
-        &mut o.compete_against_best_offset,
-    );
+    let mut compete = CompeteOffset::to_tws(o.compete_against_best_offset);
+    m.set_f64(f::COMPETE_AGAINST_BEST_OFFSET, &mut compete);
+    o.compete_against_best_offset = CompeteOffset::from_tws(compete);
     m.set_f64(f::MID_OFFSET_AT_WHOLE, &mut o.mid_offset_at_whole);
     m.set_f64(f::MID_OFFSET_AT_HALF, &mut o.mid_offset_at_half);
     m.set_str(f::CUSTOMER_ACCOUNT, &mut o.customer_account);

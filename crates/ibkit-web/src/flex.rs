@@ -30,8 +30,8 @@ fn tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
 }
 
 async fn get(http: &reqwest::Client, url: &str, query: &[(&str, &str)]) -> Result<String> {
-    let body = crate::client::fetch("GET", url, http.get(url).query(query)).await?;
-    Ok(String::from_utf8_lossy(&body).into_owned())
+    let answer = crate::client::fetch("GET", url, http.get(url).query(query)).await?;
+    Ok(String::from_utf8_lossy(&answer.body).into_owned())
 }
 
 /// Download the statement of Flex query `query_id` for its saved period from
@@ -66,7 +66,7 @@ pub async fn download_from(
         FlexPeriod::Days(n) => {
             if !(1..=365).contains(&n) {
                 return Err(WebError::Invalid(format!(
-                    "FlexPeriod::Days({n}) is out of range; the Flex Web Service accepts 1 to 365 days"
+                    "the Flex period of {n} days is out of range; give 1 to 365 days, or a date range"
                 )));
             }
             days = n.to_string();
@@ -111,6 +111,6 @@ pub async fn download_from(
         tokio::time::sleep(wait).await;
     }
     Err(WebError::Invalid(format!(
-        "the Flex statement for query {query_id} was not ready after {polls} polls {wait:?} apart; try again later or poll longer with download_from"
+        "the Flex statement for query {query_id} was not ready after {polls} polls {wait:?} apart; try again later, or poll more times or longer apart"
     )))
 }

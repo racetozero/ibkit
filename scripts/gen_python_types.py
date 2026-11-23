@@ -1,6 +1,6 @@
 """Generate the Python and TypeScript data types from the Rust defaults.
 
-Writes crates/ibkit-py/python/ibkit/_types.py and crates/ibkit-node/ts/types.ts.
+Writes crates/ibkit-py/python/ibkit/compat/ib_async/_types.py and crates/ibkit-node/ts/types.ts.
 
 The Rust example ``dump_defaults`` prints the serde form of every default data
 type. This script turns each into a Python dataclass with the same field
@@ -18,7 +18,7 @@ import keyword
 import sys
 from pathlib import Path
 
-OUT = Path('crates/ibkit-py/python/ibkit/_types.py')
+OUT = Path('crates/ibkit-py/python/ibkit/compat/ib_async/_types.py')
 TS_OUT = Path('crates/ibkit-node/ts/types.ts')
 
 # Fields that the Python package turns into datetime objects (util.from_dict,
@@ -64,8 +64,21 @@ LISTS: dict[str, str] = {
 }
 
 
+# Fields whose Rust type is richer than its default shows. The Python
+# classes are the ib_async-style API, so they keep ib_async's float
+# (UNSET_DOUBLE, infinity for "up to mid"); `util.from_dict` maps back.
+PY_OVERRIDES: dict[str, tuple[str, str]] = {
+    'competeAgainstBestOffset': ('float', 'UNSET_DOUBLE'),
+}
+TS_OVERRIDES: dict[str, str] = {
+    'competeAgainstBestOffset': "number | 'upToMid' | null",
+}
+
+
 def py_default(name: str, value: object) -> tuple[str, str]:
     """Return (annotation, default expression) for one field."""
+    if name in PY_OVERRIDES:
+        return PY_OVERRIDES[name]
     if name in NESTED:
         cls = NESTED[name]
         if value is None:
@@ -93,6 +106,8 @@ def py_default(name: str, value: object) -> tuple[str, str]:
 
 def ts_type(name: str, value: object) -> str:
     """TypeScript type of one field."""
+    if name in TS_OVERRIDES:
+        return TS_OVERRIDES[name]
     if name in NESTED:
         return f'{NESTED[name]} | null' if value is None else NESTED[name]
     if isinstance(value, bool):

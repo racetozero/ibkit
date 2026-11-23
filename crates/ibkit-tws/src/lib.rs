@@ -31,6 +31,8 @@ pub mod tick_type;
 pub mod types;
 pub mod wire;
 
-pub use client::{Client, ConnectOptions, Error, ErrorKind};
+pub use client::{
+    Client, ConnectOptions, Error, ErrorKind, Verification, VerifyAnswer, VerifyChallenge,
+};
 pub use decode::{Incoming, decode};
 pub use types::*;

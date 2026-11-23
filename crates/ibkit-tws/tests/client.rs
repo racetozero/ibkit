@@ -38,6 +38,33 @@ async fn connects_and_waits_for_next_valid_id_and_accounts() {
 }
 
 #[tokio::test]
+async fn the_fake_tws_responder_answers_start_api_after_the_startup_messages() {
+    let responder = Arc::new(|req: &[String]| {
+        if req[0] == "71" {
+            vec![tws_msg![49, 1, 1767225600]]
+        } else {
+            vec![]
+        }
+    });
+    let tws = FakeTws::with(FakeTwsConfig::default(), responder).await;
+    let (_client, mut events) = Client::connect(ConnectOptions::new("127.0.0.1", tws.port(), 1))
+        .await
+        .unwrap();
+    assert!(matches!(
+        events.recv().await,
+        Some(Incoming::NextValidId { .. })
+    ));
+    assert!(matches!(
+        events.recv().await,
+        Some(Incoming::ManagedAccounts { .. })
+    ));
+    assert_eq!(
+        events.recv().await,
+        Some(Incoming::CurrentTime { time: 1767225600 })
+    );
+}
+
+#[tokio::test]
 async fn sends_requests_and_streams_messages() {
     let responder = Arc::new(|req: &[String]| {
         if req[0] == "1" {

@@ -23,6 +23,36 @@ impl Default for Defaults {
     }
 }
 
+/// One tick value as TWS sent it; see `Ticker::raw`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum RawTick {
+    Number(f64),
+    Text(String),
+}
+
+/// The live tick type of a delayed one (TWS sends 66-76, 88, 90, 103 and
+/// 104 for delayed data); other tick types are their own.
+pub(crate) fn live_tick_type(tick_type: i32) -> i32 {
+    match tick_type {
+        66 => 1,
+        67 => 2,
+        68 => 4,
+        69 => 0,
+        70 => 3,
+        71 => 5,
+        72 => 6,
+        73 => 7,
+        74 => 8,
+        75 => 9,
+        76 => 14,
+        88 => 45,
+        90 => 49,
+        103 => 50,
+        104 => 51,
+        t => t,
+    }
+}
+
 macro_rules! ticker_struct {
     ($($field:ident),* $(,)?) => {
         /// Latest market data of one contract. Float fields start as NaN.
@@ -71,6 +101,11 @@ macro_rules! ticker_struct {
             pub high_efp: Option<EfpData>,
             pub low_efp: Option<EfpData>,
             pub close_efp: Option<EfpData>,
+            /// The last value of each tick type as TWS sent it, for the new
+            /// API's `Quote` (delayed tick types are stored under their live
+            /// type). Not part of the ib_async ticker.
+            #[serde(skip)]
+            pub(crate) raw: BTreeMap<i32, RawTick>,
             $(pub $field: f64,)*
         }
 
@@ -117,6 +152,7 @@ macro_rules! ticker_struct {
                     high_efp: None,
                     low_efp: None,
                     close_efp: None,
+                    raw: BTreeMap::new(),
                     $($field: f64::NAN,)*
                 }
             }

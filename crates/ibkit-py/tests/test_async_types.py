@@ -1,5 +1,4 @@
-"""Error classes, the warning for blocking calls in an event loop, and the
-asyncio variants of the Web API and FIX clients."""
+"""Error classes and the warning for blocking calls in an event loop."""
 
 from __future__ import annotations
 
@@ -13,7 +12,8 @@ from collections.abc import Iterator
 
 import ibkit.errors
 import pytest
-from ibkit import IB, AsyncWebClient, FixSession, IbkitError, RequestError, Stock
+from ibkit import IbkitError, RequestError
+from ibkit.compat.ib_async import IB, Stock
 from ibkit.gateway import GatewayClient
 
 
@@ -66,73 +66,9 @@ async def test_a_blocking_call_in_a_running_loop_warns(tws) -> None:
     ib.disconnect()
 
 
-@pytest.fixture
-def web_server() -> Iterator[tuple[str, list[str]]]:
-    seen: list[str] = []
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            seen.append(self.path)
-            body = json.dumps([{'accountId': 'U1'}]).encode()
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, format: str, *args: object) -> None:
-            pass
-
-    server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f'http://127.0.0.1:{server.server_port}/v1/api', seen
-    server.shutdown()
-
-
-async def test_async_web_client(web_server: tuple[str, list[str]]) -> None:
-    url, seen = web_server
-    client = AsyncWebClient(url)
-    assert (await client.portfolioAccounts())[0]['accountId'] == 'U1'
-    assert (await client.request('GET', 'iserver/accounts'))[0]['accountId'] == 'U1'
-    assert seen == ['/v1/api/portfolio/accounts', '/v1/api/iserver/accounts']
-
-
-def fix(*fields: tuple[int, str]) -> bytes:
-    """One FIX 4.2 message with its length and checksum."""
-    body = ''.join(f'{t}={v}\x01' for t, v in fields).encode()
-    head = f'8=FIX.4.2\x019={len(body)}\x01'.encode()
-    total = sum(head + body) % 256
-    return head + body + f'10={total:03d}\x01'.encode()
-
-
-async def test_fix_session_for_asyncio() -> None:
-    async def acceptor(
-        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> None:
-        await reader.readuntil(b'\x0110=')
-        await reader.readuntil(b'\x01')
-        now = dt.datetime.now(dt.UTC).strftime('%Y%m%d-%H:%M:%S')
-        common = ((49, 'IB'), (56, 'ME'), (52, now))
-        writer.write(fix((35, 'A'), (34, '1'), *common, (98, '0'), (108, '30')))
-        writer.write(
-            fix((35, '8'), (34, '2'), *common, (11, 'C1'), (39, '0'), (150, '0'))
-        )
-        await writer.drain()
-        writer.close()
-
-    server = await asyncio.start_server(acceptor, '127.0.0.1', 0)
-    port: int = server.sockets[0].getsockname()[1]
-    async with server:
-        session = await FixSession.connectAsync('127.0.0.1', port, 'ME')
-        events = [event async for event in session]
-    app = [e for e in events if e[0] == 'app']
-    assert app and app[0][1] == '8' and (11, 'C1') in app[0][2], events
-    assert events[-1][0] == 'disconnected'
-
-
 def test_declared_types_match_the_runtime_values() -> None:
     from conftest import m, responder
-    from ibkit import LimitOrder, Ticker
+    from ibkit.compat.ib_async import LimitOrder, Ticker
 
     def extended(req: list[str]) -> list[list[str]]:
         msg_id = int(req[0])

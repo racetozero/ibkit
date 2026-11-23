@@ -1,7 +1,7 @@
 //! Print the serde form of every default data type as JSON. The Python
 //! package generator (`scripts/gen_python_types.py`) reads this output.
 
-use ibkit::*;
+use ibkit::compat::ib_async::*;
 use serde_json::{Map, json};
 
 fn main() {

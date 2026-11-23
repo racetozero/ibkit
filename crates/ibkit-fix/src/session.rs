@@ -334,7 +334,7 @@ impl Session {
         let seq = self.next_out;
         if seq == IB_MAX_SEQ_NUM {
             tracing::warn!(
-                "outgoing MsgSeqNum reached {IB_MAX_SEQ_NUM}, the highest IB accepts by default; log on with reset_on_logon or agree a daily or weekly reset with IB"
+                "outgoing MsgSeqNum reached {IB_MAX_SEQ_NUM}, the highest IB accepts by default; log on with the sequence reset (141=Y) or agree a daily or weekly reset with IB"
             );
         }
         self.next_out += 1;

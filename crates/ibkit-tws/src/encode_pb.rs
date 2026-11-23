@@ -328,7 +328,7 @@ pub(crate) fn order_pb(w: &mut PbWriter, o: &Order) {
     w.opt_i32(f::MIN_COMPETE_SIZE, o.min_compete_size);
     w.opt_f64(
         f::COMPETE_AGAINST_BEST_OFFSET,
-        o.compete_against_best_offset,
+        CompeteOffset::to_tws(o.compete_against_best_offset),
     );
     w.opt_f64(f::MID_OFFSET_AT_WHOLE, o.mid_offset_at_whole);
     w.opt_f64(f::MID_OFFSET_AT_HALF, o.mid_offset_at_half);

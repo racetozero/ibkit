@@ -9,18 +9,15 @@ import json
 import threading
 
 import pytest
-from ibkit import (
+from ibkit.compat.ib_async import (
     IB,
     Event,
-    FixSession,
     LimitOrder,
     MarketOrder,
     OrderStatus,
     Stock,
-    WebClient,
     util,
 )
-from ibkit.fix import newOrderSingle
 
 
 def connect(tws) -> IB:
@@ -132,9 +129,7 @@ def test_ib_datetime_helpers():
     assert util.parseIBDatetime('20260102 10:00:00') == dt.datetime(2026, 1, 2, 10)
     assert util.parseIBDatetime('20260102-10:00:00').tzinfo == dt.UTC
     assert util.parseIBDatetime('20260102 10:00:00 US/Eastern').tzinfo is not None
-    assert util.parseIBDatetime('1767225600') == dt.datetime(
-        2026, 1, 1, tzinfo=dt.UTC
-    )
+    assert util.parseIBDatetime('1767225600') == dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
     assert (
         util.formatIBDatetime(dt.datetime(2026, 1, 2, 10, tzinfo=dt.UTC))
         == '20260102-10:00:00'
@@ -143,55 +138,8 @@ def test_ib_datetime_helpers():
     assert util.formatIBDatetime('') == ''
 
 
-def test_fix_new_order_single_fields():
-    fields = dict(
-        newOrderSingle(
-            'C1',
-            Stock('IBM', 'SMART', 'USD'),
-            LimitOrder('SELL', 5, 80.5, account='U1'),
-        )
-    )
-    assert (
-        fields[11],
-        fields[55],
-        fields[167],
-        fields[54],
-        fields[40],
-        fields[44],
-        fields[100],
-    ) == ('C1', 'IBM', 'CS', '2', '2', '80.5', 'SMART')
-    with pytest.raises(ConnectionError, match='could not connect to the FIX gateway'):
-        FixSession.connect('127.0.0.1', 9, 'ME')
-
-
-def test_web_client_against_local_server():
-    seen = []
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            seen.append(self.path)
-            body = json.dumps([{'conid': 265598, '31': '150.25'}]).encode()
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *_args: object) -> None:
-            pass
-
-    server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        web = WebClient(f'http://127.0.0.1:{server.server_port}/v1/api')
-        assert web.snapshot([265598], ['31'])[0]['31'] == '150.25'
-        assert seen == ['/v1/api/iserver/marketdata/snapshot?conids=265598&fields=31']
-    finally:
-        server.shutdown()
-
-
 def test_low_level_client_sends_any_request_and_receives_typed_messages(tws):
-    from ibkit import Client, Wrapper
+    from ibkit.compat.ib_async import Client, Wrapper
 
     client = Client.connect('127.0.0.1', tws.port, clientId=2)
     assert client.serverVersion() == 178
@@ -241,56 +189,3 @@ def test_ib_client_shares_the_connection_and_message_events(tws):
     assert ('currentTime', {'time': 1767225600}) in seen
     with pytest.raises(ValueError, match='shares an IB connection'):
         ib.client.messages(0)
-
-
-def test_websocket_client_against_local_server():
-    import socket
-    import subprocess
-    import sys
-    import textwrap
-
-    from ibkit import WsClient
-
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        port = s.getsockname()[1]
-    server = textwrap.dedent(f"""
-        import asyncio, base64, hashlib, json
-        async def handle(r, w):
-            head = (await r.readuntil(b'\\r\\n\\r\\n')).decode()
-            key = [l.split(': ', 1)[1] for l in head.split('\\r\\n') if l.lower().startswith('sec-websocket-key')][0]
-            acc = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
-            w.write(f'HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: {{acc}}\\r\\n\\r\\n'.encode())
-            def frame(t):
-                b = t.encode(); return bytes([0x81, len(b)]) + b
-            w.write(frame(json.dumps({{'topic': 'system', 'success': 'u'}})))
-            await w.drain()
-            while True:
-                h = await r.readexactly(2); n = h[1] & 0x7f; mask = await r.readexactly(4)
-                data = bytes(b ^ mask[i % 4] for i, b in enumerate(await r.readexactly(n))).decode()
-                if data.startswith('smd+'):
-                    w.write(frame(json.dumps({{'topic': 'smd+1', '31': '9.5'}}))); await w.drain()
-        async def main():
-            async with await asyncio.start_server(handle, '127.0.0.1', {port}):
-                await asyncio.sleep(30)
-        asyncio.run(main())
-    """)
-    proc = subprocess.Popen([sys.executable, '-c', server])
-    try:
-        for _ in range(100):
-            try:
-                ws = WsClient.connect(
-                    f'ws://127.0.0.1:{port}/v1/api/ws', heartbeat=None
-                )
-                break
-            except ConnectionError:
-                import time
-
-                time.sleep(0.05)
-        assert ws.recv(5)[0] == 'system'
-        ws.subscribeMarketData(1, ['31'])
-        topic, args, data = ws.recv(5)
-        assert (topic, args, data['31']) == ('smd', ['1'], '9.5')
-        assert ws.recv(0.1) is None
-    finally:
-        proc.kill()

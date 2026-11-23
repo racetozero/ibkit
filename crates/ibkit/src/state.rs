@@ -1,7 +1,7 @@
 //! Shared client state and the message handlers (ib_async `Wrapper`).
 
 use crate::objects::*;
-use crate::ticker::{Defaults, Ticker, greeks_slot};
+use crate::ticker::{Defaults, RawTick, Ticker, greeks_slot, live_tick_type};
 use crate::trade::{OrderStatus, Trade, status};
 use ibkit_tws::consts::{UNSET_DOUBLE, is_warning_code};
 use ibkit_tws::decode::{Incoming, implied_size_tick};
@@ -9,7 +9,7 @@ use ibkit_tws::types::*;
 use parking_lot::{Mutex, RwLock};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 pub type TickerHandle = Arc<RwLock<Ticker>>;
 pub type TradeHandle = Arc<Mutex<Trade>>;
@@ -33,6 +33,9 @@ pub fn order_key(client_id: i32, order_id: i32, perm_id: i64) -> OrderKey {
         OrderKey::Client(client_id, order_id)
     }
 }
+
+/// Start of the trade log message of a fill.
+pub(crate) const FILL_LOG_PREFIX: &str = "Fill ";
 
 /// An error the server reported for one request.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -83,6 +86,15 @@ pub(crate) enum Subscriber {
     Bars(BarsHandle),
     RealTimeBars(RealTimeBarsHandle),
     Scan(ScanHandle),
+    /// The contract info of each DISPLAY_GROUP_UPDATED for this req id.
+    DisplayGroup(mpsc::UnboundedSender<String>),
+}
+
+/// A copy of every message that `wants` accepts, for a stream of the new
+/// API whose messages carry no req id. Dropping the receiver ends the tap.
+pub(crate) struct Tap {
+    pub wants: fn(&Incoming) -> bool,
+    pub tx: mpsc::UnboundedSender<Incoming>,
 }
 
 /// Something that happened, broadcast to [`crate::IB::events`] subscribers.
@@ -132,6 +144,7 @@ pub(crate) struct State {
     pub client_id: i32,
     pub defaults: Defaults,
     pub raise_request_errors: bool,
+    pub validation_errors_end_requests: bool,
     pub account_values: BTreeMap<(String, String, String, String), AccountValue>,
     pub acct_summary: BTreeMap<(String, String, String), AccountValue>,
     pub portfolio: BTreeMap<String, BTreeMap<i32, PortfolioItem>>,
@@ -143,6 +156,8 @@ pub(crate) struct State {
     pub fill_order: Vec<String>,
     pub news_ticks: Vec<NewsTick>,
     pub news_bulletins: BTreeMap<i32, NewsBulletin>,
+    /// A `BulletinStream` is open; TWS has one bulletin subscription per connection.
+    pub bulletins_open: bool,
     pub tickers: HashMap<String, TickerHandle>,
     pub req_id_to_ticker: HashMap<i32, TickerHandle>,
     pub ticker_req_ids: HashMap<(String, String), i32>,
@@ -153,12 +168,25 @@ pub(crate) struct State {
     pub pnl_keys: HashMap<(String, String), i32>,
     pub pnl_single_keys: HashMap<(String, String, i32), i32>,
     pub pending: HashMap<ReqKey, Pending>,
+    /// Requests of the new API: every message with one of these req ids goes
+    /// to its channel instead of the handlers below (errors go to both).
+    pub routes: HashMap<i32, mpsc::UnboundedSender<Incoming>>,
     pending_tickers: Vec<TickerHandle>,
     pending_ids: HashSet<usize>,
     pub last_time: Timestamp,
     pub events: Vec<Event>,
     /// Bar subscriptions to re-request after error 10225, done by the dispatcher.
     pub resubscribe: Vec<Subscriber>,
+    /// The underlying (conId, exchange) that TWS rerouted a market data
+    /// stream to, by req id, for its `QuoteStream`.
+    pub reroutes: HashMap<i32, (i32, String)>,
+    pub taps: Vec<Tap>,
+    /// An `AccountUpdateStream` is open; TWS has one account update
+    /// subscription per connection.
+    pub account_updates_open: bool,
+    /// A `PositionStream` is open; TWS has one position subscription per
+    /// connection.
+    pub positions_open: bool,
 }
 
 impl State {
@@ -167,6 +195,7 @@ impl State {
             client_id,
             defaults,
             raise_request_errors,
+            validation_errors_end_requests: false,
             account_values: BTreeMap::new(),
             acct_summary: BTreeMap::new(),
             portfolio: BTreeMap::new(),
@@ -178,6 +207,7 @@ impl State {
             fill_order: Vec::new(),
             news_ticks: Vec::new(),
             news_bulletins: BTreeMap::new(),
+            bulletins_open: false,
             tickers: HashMap::new(),
             req_id_to_ticker: HashMap::new(),
             ticker_req_ids: HashMap::new(),
@@ -188,11 +218,16 @@ impl State {
             pnl_keys: HashMap::new(),
             pnl_single_keys: HashMap::new(),
             pending: HashMap::new(),
+            routes: HashMap::new(),
             pending_tickers: Vec::new(),
             pending_ids: HashSet::new(),
             last_time: now(),
             events: Vec::new(),
             resubscribe: Vec::new(),
+            reroutes: HashMap::new(),
+            taps: Vec::new(),
+            account_updates_open: false,
+            positions_open: false,
         }
     }
 
@@ -276,6 +311,7 @@ impl State {
             .remove(&(kind.to_string(), contract.key()))?;
         self.req_id_to_contract.remove(&req_id);
         self.req_id_to_ticker.remove(&req_id);
+        self.reroutes.remove(&req_id);
         Some(req_id)
     }
 
@@ -315,6 +351,8 @@ impl State {
 
     /// Fail every pending request after the connection closed.
     pub fn connection_closed(&mut self, reason: &str) {
+        self.routes.clear();
+        self.taps.clear();
         for (key, p) in self.pending.drain() {
             let req_id = if let ReqKey::Id(id) = key { id } else { -1 };
             let _ = p.tx.send(Err(RequestError {
@@ -332,8 +370,35 @@ impl State {
     // ---- message handlers ----------------------------------------------
 
     pub fn apply(&mut self, msg: Incoming) {
+        if let Some(tx) = msg.req_id().and_then(|id| self.routes.get(&id)) {
+            if !matches!(msg, Incoming::Error(_)) {
+                let _ = tx.send(msg);
+                return;
+            }
+            let _ = tx.send(msg.clone());
+        }
+        if !self.taps.is_empty() {
+            self.taps.retain(|tap| {
+                !tap.tx.is_closed() && (!(tap.wants)(&msg) || tap.tx.send(msg.clone()).is_ok())
+            });
+        }
         let t = self.last_time;
         let d = self.defaults;
+        // The client API's one-shot requests return the messages they received,
+        // not the cache that the handlers below keep.
+        let collect = match &msg {
+            Incoming::UpdateAccountValue { .. } | Incoming::UpdatePortfolio(_) => {
+                Some(ReqKey::AccountValues)
+            }
+            Incoming::CompletedOrder { .. } => Some(ReqKey::CompletedOrders),
+            Incoming::AccountSummary { req_id, .. }
+            | Incoming::AccountUpdateMulti { req_id, .. }
+            | Incoming::PositionMulti { req_id, .. } => Some(ReqKey::Id(*req_id)),
+            _ => None,
+        };
+        if let Some(key) = collect.filter(|k| self.pending.contains_key(k)) {
+            self.push(&key, Collected::Msg(msg.clone()));
+        }
         match msg {
             Incoming::TickPrice {
                 req_id,
@@ -346,6 +411,10 @@ impl State {
                     return;
                 };
                 if price != 0.0 {
+                    ticker
+                        .write()
+                        .raw
+                        .insert(live_tick_type(tick_type), RawTick::Number(price));
                     let size = if size == UNSET_DOUBLE || implied_size_tick(tick_type).is_none() {
                         0.0
                     } else {
@@ -363,6 +432,10 @@ impl State {
                 let Some(ticker) = self.ticker(req_id) else {
                     return;
                 };
+                ticker
+                    .write()
+                    .raw
+                    .insert(live_tick_type(tick_type), RawTick::Number(size));
                 let size = if size == UNSET_DOUBLE { 0.0 } else { size };
                 if ticker.write().on_size(t, tick_type, size, &d) {
                     self.mark_pending(&ticker);
@@ -374,7 +447,11 @@ impl State {
                 value,
             } => {
                 if let Some(ticker) = self.ticker(req_id) {
-                    ticker.write().on_generic(t, tick_type, value, &d);
+                    let mut w = ticker.write();
+                    w.raw
+                        .insert(live_tick_type(tick_type), RawTick::Number(value));
+                    w.on_generic(t, tick_type, value, &d);
+                    drop(w);
                     self.mark_pending(&ticker);
                 }
             }
@@ -384,7 +461,11 @@ impl State {
                 value,
             } => {
                 if let Some(ticker) = self.ticker(req_id) {
-                    ticker.write().on_string(t, tick_type, &value);
+                    let mut w = ticker.write();
+                    w.on_string(t, tick_type, &value);
+                    w.raw
+                        .insert(live_tick_type(tick_type), RawTick::Text(value));
+                    drop(w);
                     self.mark_pending(&ticker);
                 }
             }
@@ -579,6 +660,9 @@ impl State {
             } => self.exec_details(req_id, *contract, *execution),
             Incoming::ExecDetailsEnd { req_id } => self.end_req(&ReqKey::Id(req_id), None),
             Incoming::CommissionReport(mut r) => {
+                // TWS sends no realized P&L (UNSET_DOUBLE) for a fill that
+                // opens a position; ib_async shows it as 0.
+                let realized_pnl = (r.realized_pnl != UNSET_DOUBLE).then_some(r.realized_pnl);
                 if r.yield_ == UNSET_DOUBLE {
                     r.yield_ = 0.0;
                 }
@@ -587,6 +671,7 @@ impl State {
                 }
                 if let Some(fill) = self.fills.get_mut(&r.exec_id) {
                     fill.commission_report = r.clone();
+                    fill.realized_pnl = realized_pnl;
                     let fill = fill.clone();
                     if let Some(trade) = self.perm_id_to_trade.get(&fill.execution.perm_id).cloned()
                     {
@@ -598,6 +683,7 @@ impl State {
                                 .find(|f| f.execution.exec_id == r.exec_id)
                             {
                                 f.commission_report = r.clone();
+                                f.realized_pnl = realized_pnl;
                             }
                         }
                         self.events
@@ -684,7 +770,9 @@ impl State {
                     .insert((account, key, currency, model_code), v.clone());
                 self.events.push(Event::AccountValue(v));
             }
-            Incoming::AccountUpdateMultiEnd { req_id } => self.end_req(&ReqKey::Id(req_id), None),
+            Incoming::AccountUpdateMultiEnd { req_id } | Incoming::PositionMultiEnd { req_id } => {
+                self.end_req(&ReqKey::Id(req_id), None)
+            }
             Incoming::AccountSummary {
                 account,
                 tag,
@@ -826,6 +914,7 @@ impl State {
             | Incoming::ConfigResponse { .. }
             | Incoming::UpdateConfigResponse { .. }
             | Incoming::ReplaceFaEnd { .. }
+            | Incoming::DisplayGroupList { .. }
             | Incoming::SoftDollarTiers { .. }) => {
                 let key = ReqKey::Id(m.req_id().unwrap_or_default());
                 self.end_req(&key, Some(Collected::Msg(m)));
@@ -908,6 +997,33 @@ impl State {
                 self.news_bulletins.insert(msg_id, b.clone());
                 self.events.push(Event::NewsBulletin(b));
             }
+            Incoming::DisplayGroupUpdated {
+                req_id,
+                contract_info,
+            } => {
+                if let Some(Subscriber::DisplayGroup(tx)) = self.subscribers.get(&req_id) {
+                    let _ = tx.send(contract_info);
+                }
+            }
+            Incoming::RerouteMktDataReq {
+                req_id,
+                con_id,
+                exchange,
+            } => {
+                let key = ReqKey::Id(req_id);
+                if self.pending.contains_key(&key) {
+                    self.end_req(
+                        &key,
+                        Some(Collected::Msg(Incoming::RerouteMktDataReq {
+                            req_id,
+                            con_id,
+                            exchange,
+                        })),
+                    );
+                } else if self.req_id_to_ticker.contains_key(&req_id) {
+                    self.reroutes.insert(req_id, (con_id, exchange));
+                }
+            }
             Incoming::Error(e) => {
                 self.error(e.req_id, e.code, e.message, e.advanced_order_reject_json)
             }
@@ -917,15 +1033,11 @@ impl State {
             | Incoming::OrderBound { .. }
             | Incoming::DeltaNeutralValidation { .. }
             | Incoming::PositionMulti { .. }
-            | Incoming::PositionMultiEnd { .. }
-            | Incoming::RerouteMktDataReq { .. }
             | Incoming::RerouteMktDepthReq { .. }
             | Incoming::VerifyMessageApi { .. }
             | Incoming::VerifyCompleted { .. }
             | Incoming::VerifyAndAuthMessageApi { .. }
             | Incoming::VerifyAndAuthCompleted { .. }
-            | Incoming::DisplayGroupList { .. }
-            | Incoming::DisplayGroupUpdated { .. }
             | Incoming::Unknown { .. } => {}
         }
     }
@@ -965,6 +1077,7 @@ impl State {
                     t.order.aux_price = order.aux_price;
                     t.order.order_type = order.order_type.clone();
                     t.order.order_ref = order.order_ref.clone();
+                    t.order_state = Some(state);
                 }
                 trade
             }
@@ -981,6 +1094,7 @@ impl State {
                         ..Default::default()
                     },
                     order,
+                    order_state: Some(state),
                     ..Default::default()
                 }));
                 self.add_trade(key, trade.clone());
@@ -1076,6 +1190,7 @@ impl State {
             contract,
             execution,
             commission_report: CommissionReport::default(),
+            realized_pnl: None,
             time: self.last_time,
         };
         let exec_id = fill.execution.exec_id.clone();
@@ -1090,7 +1205,10 @@ impl State {
                     t.log.push(TradeLogEntry {
                         time: self.last_time,
                         status,
-                        message: format!("Fill {}@{}", fill.execution.shares, fill.execution.price),
+                        message: format!(
+                            "{FILL_LOG_PREFIX}{}@{}",
+                            fill.execution.shares, fill.execution.price
+                        ),
                         error_code: 0,
                     });
                 }
@@ -1115,10 +1233,13 @@ impl State {
             None
         };
         let mut is_warning = is_warning_code(code);
-        if code == 110 && is_request {
+        if is_request && (code == 110 || code == 321 && self.validation_errors_end_requests) {
             is_warning = false;
         }
-        if code == 110
+        // An order that TWS never acknowledged is rejected by 110, and by 321
+        // in the new API; for a working order (a refused modify) both leave
+        // the order working.
+        if (code == 110 || code == 321 && self.validation_errors_end_requests)
             && trade
                 .as_ref()
                 .is_some_and(|t| t.lock().order_status.status == status::PENDING_SUBMIT)
@@ -1144,7 +1265,7 @@ impl State {
                     t.log.push(TradeLogEntry {
                         time: self.last_time,
                         status: status::VALIDATION_ERROR.into(),
-                        message: text.clone(),
+                        message: message.clone(),
                         error_code: code,
                     });
                 }
@@ -1180,7 +1301,7 @@ impl State {
                         t.log.push(TradeLogEntry {
                             time: self.last_time,
                             status: status::CANCELLED.into(),
-                            message: text.clone(),
+                            message: message.clone(),
                             error_code: code,
                         });
                         true

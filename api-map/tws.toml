@@ -1,0 +1,1012 @@
+# Where each request of IB's official TWS API client (EClient, TWS API 1052.01)
+# is in ibkit's API. `scripts/check_api_map.py` checks that every `api` row
+# exists in Rust (`crates/ibkit/src/client`), Python (sync and async classes)
+# and TypeScript, and, given the official source, that no EClient method is
+# missing from this file.
+#
+# status:
+#   api          a method of the new API: `target = "Type::method"`, and
+#                `targets = [...]` for more methods that send it (a stream
+#                form, a call with more options). Python uses the same names
+#                (async classes are `Async<Type>`); TypeScript uses camelCase
+#                method names.
+#   connect      a `Connect` option or part of the handshake.
+#   internal     ibkit sends it for you; `note` says when.
+#   unsupported  not offered; `note` says why.
+
+[[tws]]
+official = "startAPI"
+status = "connect"
+note = "Sent by Client::connect."
+
+[[tws]]
+official = "setConnectOptions"
+status = "api"
+target = "Connect::connect_options"
+
+[[tws]]
+official = "optionalCapabilities"
+status = "api"
+target = "Connect::optional_capabilities"
+
+[[tws]]
+official = "disableUseV100Plus"
+status = "unsupported"
+note = "Only for servers older than version 100 (TWS 9.72, 2016); ibkit needs server version 157 or newer."
+
+[[tws]]
+official = "reqIds"
+status = "internal"
+note = "Orders::place takes the next id: ibkit counts up from the nextValidId that TWS sends at connect (and past the id of each open order it receives), so it never needs reqIds."
+
+[[tws]]
+official = "reqManagedAccts"
+status = "api"
+target = "Client::accounts"
+
+[[tws]]
+official = "reqCurrentTime"
+status = "api"
+target = "Client::server_time"
+
+[[tws]]
+official = "reqCurrentTimeInMillis"
+status = "api"
+target = "Client::server_time"
+note = "Millisecond precision when the server supports it."
+
+[[tws]]
+official = "setServerLogLevel"
+status = "api"
+target = "Client::set_log_level"
+
+[[tws]]
+official = "reqUserInfo"
+status = "api"
+target = "Client::user_info"
+
+[[tws]]
+official = "reqConfig"
+status = "api"
+target = "Client::config"
+
+[[tws]]
+official = "updateConfig"
+status = "api"
+target = "Client::update_config"
+
+[[tws]]
+official = "verifyRequest"
+status = "api"
+target = "Connect::verify"
+
+[[tws]]
+official = "verifyMessage"
+status = "api"
+target = "Connect::verify"
+
+[[tws]]
+official = "verifyAndAuthRequest"
+status = "api"
+target = "Connect::verify"
+
+[[tws]]
+official = "verifyAndAuthMessage"
+status = "api"
+target = "Connect::verify"
+
+# Contracts
+
+[[tws]]
+official = "reqContractDetails"
+status = "api"
+target = "Contracts::details"
+
+[[tws]]
+official = "cancelContractData"
+status = "internal"
+note = "Sent when Contracts::details (also under resolve, stock and option_chains) times out or its future is dropped (server version 215 or newer)."
+
+[[tws]]
+official = "reqMatchingSymbols"
+status = "api"
+target = "Contracts::search"
+
+[[tws]]
+official = "reqSecDefOptParams"
+status = "api"
+target = "Contracts::option_chains"
+note = "futFopExchange is the exchange argument; underlyingSymbol, underlyingSecType and underlyingConId come from the (resolved) underlying contract."
+
+[[tws]]
+official = "reqMarketRule"
+status = "api"
+target = "Contracts::market_rule"
+
+[[tws]]
+official = "reqSmartComponents"
+status = "api"
+target = "Contracts::smart_components"
+
+# Market data
+
+[[tws]]
+official = "reqMktData"
+status = "api"
+target = "Market::stream"
+targets = ["Market::quote", "Market::quote_with", "News::ticks"]
+note = "Every parameter can be set: generic ticks (and mdoff) and mktDataOptions in QuoteOptions (Market::stream_with), snapshot by Market::quote, regulatorySnapshot and mktDataOptions in SnapshotOptions. IB allows no generic ticks with a snapshot, so the snapshot options have none."
+
+[[tws]]
+official = "cancelMktData"
+status = "api"
+target = "QuoteStream::close"
+targets = ["NewsTickStream::close"]
+
+[[tws]]
+official = "reqMarketDataType"
+status = "api"
+target = "Market::set_data"
+
+[[tws]]
+official = "reqMktDepth"
+status = "api"
+target = "Market::depth"
+note = "mktDepthOptions is DepthOptions::options."
+
+[[tws]]
+official = "cancelMktDepth"
+status = "api"
+target = "DepthStream::close"
+
+[[tws]]
+official = "reqMktDepthExchanges"
+status = "api"
+target = "Market::depth_exchanges"
+
+[[tws]]
+official = "reqTickByTickData"
+status = "api"
+target = "Market::ticks"
+note = "numberOfTicks is TickOptions::history_ticks."
+
+[[tws]]
+official = "cancelTickByTickData"
+status = "api"
+target = "TickStream::close"
+
+[[tws]]
+official = "reqRealTimeBars"
+status = "api"
+target = "Market::bars"
+note = "barSize is always 5: TWS has five-second real time bars only (IB: 'currently only 5 seconds bars are provided'). realTimeBarsOptions is RealTimeBarOptions::options."
+
+[[tws]]
+official = "cancelRealTimeBars"
+status = "api"
+target = "BarStream::close"
+
+[[tws]]
+official = "calculateImpliedVolatility"
+status = "api"
+target = "Market::implied_volatility"
+note = "impliedVolatilityOptions is the options argument (IB: reserved for future use, must be blank)."
+
+[[tws]]
+official = "cancelCalculateImpliedVolatility"
+status = "internal"
+note = "Sent after the answer (TWS computes until cancelled), and when the call times out or its future is dropped."
+
+[[tws]]
+official = "calculateOptionPrice"
+status = "api"
+target = "Market::option_price"
+note = "optionPriceOptions is the options argument (IB: reserved for future use, must be blank)."
+
+[[tws]]
+official = "cancelCalculateOptionPrice"
+status = "internal"
+note = "Sent after the answer (TWS computes until cancelled), and when the call times out or its future is dropped."
+
+# Historical data
+
+[[tws]]
+official = "reqHistoricalData"
+status = "api"
+target = "History::bars"
+targets = ["History::stream", "History::schedule"]
+note = "formatDate is always 2 (seconds since the epoch): ibkit returns typed times, so the format is not a choice. keepUpToDate is History::stream; chartOptions is BarsRequest::options and BarStreamOptions::options (History::schedule sends none: IB documents chartOptions as internal use only)."
+
+[[tws]]
+official = "cancelHistoricalData"
+status = "api"
+target = "BarStream::close"
+note = "History::stream keeps the bars up to date; closing it cancels. History::bars and History::schedule also send it when they time out or their future is dropped."
+
+[[tws]]
+official = "reqHeadTimestamp"
+status = "api"
+target = "History::earliest"
+note = "formatDate is always 2 (seconds since the epoch): the time is returned typed."
+
+[[tws]]
+official = "cancelHeadTimestamp"
+status = "internal"
+note = "Sent when the call times out or its future is dropped."
+
+[[tws]]
+official = "reqHistogramData"
+status = "api"
+target = "History::histogram"
+
+[[tws]]
+official = "cancelHistogramData"
+status = "internal"
+note = "Sent when the call times out or its future is dropped."
+
+[[tws]]
+official = "reqHistoricalTicks"
+status = "api"
+target = "History::ticks"
+note = "miscOptions is TicksRequest::options."
+
+[[tws]]
+official = "cancelHistoricalTicks"
+status = "internal"
+note = "Sent when the call times out or its future is dropped (server version 215 or newer)."
+
+# Orders
+
+[[tws]]
+official = "placeOrder"
+status = "api"
+target = "Orders::place"
+
+[[tws]]
+official = "cancelOrder"
+status = "api"
+target = "Trade::cancel"
+targets = ["Trade::cancel_with"]
+note = "The OrderCancel fields (manual cancel time, ext operator, manual order indicator) are CancelOptions."
+
+[[tws]]
+official = "reqOpenOrders"
+status = "api"
+target = "Orders::open"
+
+[[tws]]
+official = "reqAllOpenOrders"
+status = "api"
+target = "Orders::all_open"
+
+[[tws]]
+official = "reqAutoOpenOrders"
+status = "api"
+target = "Orders::bind_manual_orders"
+
+[[tws]]
+official = "reqGlobalCancel"
+status = "api"
+target = "Orders::cancel_all"
+targets = ["Orders::cancel_all_with"]
+
+[[tws]]
+official = "reqCompletedOrders"
+status = "api"
+target = "Orders::completed"
+
+[[tws]]
+official = "reqExecutions"
+status = "api"
+target = "Orders::executions"
+
+[[tws]]
+official = "exerciseOptions"
+status = "api"
+target = "Orders::exercise"
+note = "account, override, manualOrderTime, customerAccount and professionalCustomer are ExerciseOptions."
+
+[[tws]]
+official = "reqSoftDollarTiers"
+status = "api"
+target = "Orders::soft_dollar_tiers"
+
+# Account
+
+[[tws]]
+official = "reqAccountSummary"
+status = "api"
+target = "Account::summary"
+targets = ["Account::summary_stream"]
+note = "tags are AccountTag values; IB's per-currency ledger tag ($LEDGER:<currency>) is not one: AccountTag::LedgerAll has every currency."
+
+[[tws]]
+official = "cancelAccountSummary"
+status = "api"
+target = "AccountValueStream::close"
+note = "Also sent when Account::summary has the full summary."
+
+[[tws]]
+official = "reqAccountUpdates"
+status = "api"
+target = "Account::values"
+targets = ["Account::updates"]
+note = "TWS has one account update subscription per connection: a second Account::updates, or Account::values while one is open, fails. Account::values and closing the stream send subscribe = false."
+
+[[tws]]
+official = "reqAccountUpdatesMulti"
+status = "api"
+target = "Account::model_values"
+targets = ["Account::model_values_stream"]
+note = "ledgerAndNLV is the ledger_and_nlv argument."
+
+[[tws]]
+official = "cancelAccountUpdatesMulti"
+status = "api"
+target = "AccountValueStream::close"
+note = "Also sent when Account::model_values has the full set."
+
+[[tws]]
+official = "reqPositions"
+status = "api"
+target = "Account::positions"
+targets = ["Account::positions_stream"]
+note = "TWS has one position subscription per connection: a second Account::positions_stream, or Account::positions while one is open, fails."
+
+[[tws]]
+official = "cancelPositions"
+status = "api"
+target = "PositionStream::close"
+note = "Also sent when Account::positions has the full list."
+
+[[tws]]
+official = "reqPositionsMulti"
+status = "api"
+target = "Account::model_positions"
+targets = ["Account::model_positions_stream"]
+
+[[tws]]
+official = "cancelPositionsMulti"
+status = "api"
+target = "ModelPositionStream::close"
+note = "Also sent when Account::model_positions has the full list."
+
+[[tws]]
+official = "reqPnL"
+status = "api"
+target = "Account::pnl"
+
+[[tws]]
+official = "cancelPnL"
+status = "api"
+target = "PnlStream::close"
+
+[[tws]]
+official = "reqPnLSingle"
+status = "api"
+target = "Account::position_pnl"
+
+[[tws]]
+official = "cancelPnLSingle"
+status = "api"
+target = "PnlStream::close"
+
+[[tws]]
+official = "reqFamilyCodes"
+status = "api"
+target = "Account::family_codes"
+
+# Financial advisors
+
+[[tws]]
+official = "requestFA"
+status = "api"
+target = "Advisor::read"
+
+[[tws]]
+official = "replaceFA"
+status = "api"
+target = "Advisor::replace"
+
+# Scanner
+
+[[tws]]
+official = "reqScannerParameters"
+status = "api"
+target = "Scanner::parameters"
+
+[[tws]]
+official = "reqScannerSubscription"
+status = "api"
+target = "Scanner::scan"
+targets = ["Scanner::stream"]
+note = "Every ScannerSubscription field, the filter options (filters) and scannerSubscriptionOptions (options) are ScannerSubscription fields."
+
+[[tws]]
+official = "cancelScannerSubscription"
+status = "api"
+target = "ScanStream::close"
+note = "Scanner::scan cancels after the first result set; Scanner::stream keeps it open."
+
+# News
+
+[[tws]]
+official = "reqNewsProviders"
+status = "api"
+target = "News::providers"
+
+[[tws]]
+official = "reqNewsArticle"
+status = "api"
+target = "News::article"
+note = "newsArticleOptions is the options argument."
+
+[[tws]]
+official = "reqHistoricalNews"
+status = "api"
+target = "News::headlines"
+note = "historicalNewsOptions is the options argument. start and end are sent as UTC; see the News::headlines doc for IB's evidence."
+
+[[tws]]
+official = "reqNewsBulletins"
+status = "api"
+target = "News::bulletins"
+
+[[tws]]
+official = "cancelNewsBulletins"
+status = "api"
+target = "BulletinStream::close"
+
+# Wall Street Horizon
+
+[[tws]]
+official = "reqWshMetaData"
+status = "api"
+target = "Wsh::meta"
+
+[[tws]]
+official = "cancelWshMetaData"
+status = "internal"
+note = "Sent when Wsh::meta has the data."
+
+[[tws]]
+official = "reqWshEventData"
+status = "api"
+target = "Wsh::events"
+
+[[tws]]
+official = "cancelWshEventData"
+status = "internal"
+note = "Sent when Wsh::events has the data."
+
+# Display groups (TWS window linking)
+
+[[tws]]
+official = "queryDisplayGroups"
+status = "api"
+target = "DisplayGroups::list"
+
+[[tws]]
+official = "subscribeToGroupEvents"
+status = "api"
+target = "DisplayGroups::subscribe"
+
+[[tws]]
+official = "updateDisplayGroup"
+status = "api"
+target = "DisplayGroupStream::update"
+
+[[tws]]
+official = "unsubscribeFromGroupEvents"
+status = "api"
+target = "DisplayGroupStream::close"
+
+# ---- Callbacks ---------------------------------------------------------------
+#
+# Every callback of IB's EWrapper (TWS API 1052.01; the ProtoBuf variants are
+# folded into the callback they replace, so 90 callbacks) and where a caller
+# of the new API gets its data. `scripts/check_api_map.py --ewrapper` checks
+# that each one has a row.
+#
+# status:
+#   api          `target = "Type::member"`: the method, the stream item
+#                (an enum variant) or the field that has the data.
+#   internal     ibkit reads it for you; `note` says how.
+#   unsupported  not offered; `note` says why.
+
+
+[[tws_callbacks]]
+official = "tickPrice"
+status = "api"
+target = "Quote::bid"
+note = "Every price tick type of TickType.java is a Quote field (delayed ticks fill the live fields), except the ones IB marks unused; see the Quote doc. The TickAttrib flags (canAutoExecute, pastLimit, preOpen) of a quote tick are not given; tick-by-tick trades and quotes have past_limit and the bid/ask flags."
+
+[[tws_callbacks]]
+official = "tickSize"
+status = "api"
+target = "Quote::bid_size"
+note = "Every size tick type is a Quote field; tick 22 (open interest) is left out: IB documents it as deprecated and not in use."
+
+[[tws_callbacks]]
+official = "tickOptionComputation"
+status = "api"
+target = "Quote::greeks"
+note = "Model greeks; bid, ask and last implied vol; custom_greeks. Also Market::implied_volatility and Market::option_price."
+
+[[tws_callbacks]]
+official = "tickGeneric"
+status = "api"
+target = "Quote::halted"
+note = "Every generic tick type is a Quote field, with zero and negative values kept (halted 0, a negative index future premium)."
+
+[[tws_callbacks]]
+official = "tickString"
+status = "api"
+target = "Quote::rt_volume"
+note = "Exchanges, last times, RT volume, IB dividends, fundamental ratios, odd-lot exchanges and the other string ticks are typed Quote fields. Ticks 25 and 26 are left out: IB documents them as not used. Tick 62 (news) is News::ticks."
+
+[[tws_callbacks]]
+official = "tickEFP"
+status = "api"
+target = "Quote::bid_efp"
+note = "bid_efp, ask_efp, last_efp, open_efp, high_efp, low_efp and close_efp."
+
+[[tws_callbacks]]
+official = "orderStatus"
+status = "api"
+target = "TradeUpdate::Status"
+note = "Also Trade::status, filled, remaining, avg_fill_price, last_fill_price, why_held and market_cap_price; permId, parentId and clientId are in Trade::order."
+
+[[tws_callbacks]]
+official = "openOrder"
+status = "api"
+target = "Orders::open"
+targets = ["Trade::order_state"]
+note = "Also Orders::all_open and Trade::order; ibkit loads the open orders at connect. Trade::order_state is the OrderState of the latest openOrder (commission and margin estimates, allocations, rejection reasons); Orders::preview returns the what-if values without placing the order."
+
+[[tws_callbacks]]
+official = "openOrderEnd"
+status = "internal"
+note = "Ends the open order load at connect and Orders::all_open."
+
+[[tws_callbacks]]
+official = "updateAccountValue"
+status = "api"
+target = "Account::values"
+note = "Also the Value items of Account::updates."
+
+[[tws_callbacks]]
+official = "updatePortfolio"
+status = "api"
+target = "Account::values"
+note = "AccountSnapshot::portfolio; also the Portfolio items of Account::updates."
+
+[[tws_callbacks]]
+official = "updateAccountTime"
+status = "api"
+target = "AccountUpdate::Time"
+note = "An item of Account::updates."
+
+[[tws_callbacks]]
+official = "accountDownloadEnd"
+status = "internal"
+note = "Ends Account::values; Account::updates goes on after it."
+
+[[tws_callbacks]]
+official = "nextValidId"
+status = "internal"
+note = "Read at connect: Orders::place counts order ids up from it."
+
+[[tws_callbacks]]
+official = "contractDetails"
+status = "api"
+target = "Contracts::details"
+note = "Also Contracts::resolve and Contracts::stock."
+
+[[tws_callbacks]]
+official = "bondContractDetails"
+status = "api"
+target = "Contracts::details"
+note = "Bond details come in the same list."
+
+[[tws_callbacks]]
+official = "contractDetailsEnd"
+status = "internal"
+note = "Ends Contracts::details."
+
+[[tws_callbacks]]
+official = "execDetails"
+status = "api"
+target = "TradeUpdate::Fill"
+note = "Also Trade::fills and Orders::executions; ibkit loads today's executions at connect."
+
+[[tws_callbacks]]
+official = "execDetailsEnd"
+status = "internal"
+note = "Ends Orders::executions and the execution load at connect."
+
+[[tws_callbacks]]
+official = "updateMktDepth"
+status = "api"
+target = "Market::depth"
+note = "DepthStream items (OrderBook)."
+
+[[tws_callbacks]]
+official = "updateMktDepthL2"
+status = "api"
+target = "Market::depth"
+note = "DepthLevel::market_maker, or DepthLevel::exchange for SMART depth."
+
+[[tws_callbacks]]
+official = "updateNewsBulletin"
+status = "api"
+target = "News::bulletins"
+
+[[tws_callbacks]]
+official = "managedAccounts"
+status = "api"
+target = "Client::accounts"
+note = "TWS sends it at connect."
+
+[[tws_callbacks]]
+official = "receiveFA"
+status = "api"
+target = "Advisor::read"
+
+[[tws_callbacks]]
+official = "historicalData"
+status = "api"
+target = "History::bars"
+note = "Also the first bars of History::stream and History::schedule (SCHEDULE bars)."
+
+[[tws_callbacks]]
+official = "scannerParameters"
+status = "api"
+target = "Scanner::parameters"
+
+[[tws_callbacks]]
+official = "scannerData"
+status = "api"
+target = "Scanner::scan"
+note = "Also Scanner::stream."
+
+[[tws_callbacks]]
+official = "scannerDataEnd"
+status = "internal"
+note = "Ends one result set of Scanner::scan and Scanner::stream."
+
+[[tws_callbacks]]
+official = "realtimeBar"
+status = "api"
+target = "Market::bars"
+
+[[tws_callbacks]]
+official = "currentTime"
+status = "api"
+target = "Client::server_time"
+note = "Below server version 197."
+
+[[tws_callbacks]]
+official = "currentTimeInMillis"
+status = "api"
+target = "Client::server_time"
+note = "From server version 197."
+
+[[tws_callbacks]]
+official = "deltaNeutralValidation"
+status = "unsupported"
+note = "TWS confirms the delta-neutral contract of a delta-neutral RFQ order; the new API places no such order type of its own (Order.delta_neutral_* fields are sent as given) and ignores the confirmation."
+
+[[tws_callbacks]]
+official = "tickSnapshotEnd"
+status = "internal"
+note = "Ends Market::quote and Market::quote_with."
+
+[[tws_callbacks]]
+official = "marketDataType"
+status = "api"
+target = "Quote::data"
+note = "The data type that TWS delivers for the request (it can differ from the one asked with Market::set_data)."
+
+[[tws_callbacks]]
+official = "commissionAndFeesReport"
+status = "api"
+target = "Fill::realized_pnl"
+note = "Fill::commission_report (Python and TypeScript Fill: commission, commission_currency, realized_pnl)."
+
+[[tws_callbacks]]
+official = "position"
+status = "api"
+target = "Account::positions"
+note = "Also Account::positions_stream."
+
+[[tws_callbacks]]
+official = "positionEnd"
+status = "internal"
+note = "Ends Account::positions; Account::positions_stream goes on after it."
+
+[[tws_callbacks]]
+official = "accountSummary"
+status = "api"
+target = "Account::summary"
+note = "Also Account::summary_stream."
+
+[[tws_callbacks]]
+official = "accountSummaryEnd"
+status = "internal"
+note = "Ends Account::summary; Account::summary_stream goes on after it."
+
+[[tws_callbacks]]
+official = "verifyMessageAPI"
+status = "api"
+target = "Connect::verify"
+note = "The challenge that the verify callback signs."
+
+[[tws_callbacks]]
+official = "verifyCompleted"
+status = "api"
+target = "Connect::verify"
+note = "A refusal fails the connect with TWS's error text."
+
+[[tws_callbacks]]
+official = "verifyAndAuthMessageAPI"
+status = "api"
+target = "Connect::verify"
+note = "The challenge with its xyz challenge."
+
+[[tws_callbacks]]
+official = "verifyAndAuthCompleted"
+status = "api"
+target = "Connect::verify"
+note = "A refusal fails the connect with TWS's error text."
+
+[[tws_callbacks]]
+official = "displayGroupList"
+status = "api"
+target = "DisplayGroups::list"
+
+[[tws_callbacks]]
+official = "displayGroupUpdated"
+status = "api"
+target = "DisplayGroups::subscribe"
+note = "DisplayGroupStream items."
+
+[[tws_callbacks]]
+official = "error"
+status = "api"
+target = "Error::Request"
+note = "A TWS error ends the request or stream it names (RequestError with the code); an order error ends the trade (OrderRejected, and Trade::advanced_reject has the advanced reject JSON); warnings and information (2104, ...) go to tracing. EWrapper's error(Exception) and error(String) are ibkit's own errors (Tws, Disconnected, ...)."
+
+[[tws_callbacks]]
+official = "connectionClosed"
+status = "internal"
+note = "Open streams end with a Disconnected error, pending calls fail, and Client::is_connected is false."
+
+[[tws_callbacks]]
+official = "connectAck"
+status = "internal"
+note = "Part of the handshake of Client::connect."
+
+[[tws_callbacks]]
+official = "positionMulti"
+status = "api"
+target = "Account::model_positions"
+note = "Also Account::model_positions_stream."
+
+[[tws_callbacks]]
+official = "positionMultiEnd"
+status = "internal"
+note = "Ends Account::model_positions; the stream goes on after it."
+
+[[tws_callbacks]]
+official = "accountUpdateMulti"
+status = "api"
+target = "Account::model_values"
+note = "Also Account::model_values_stream."
+
+[[tws_callbacks]]
+official = "accountUpdateMultiEnd"
+status = "internal"
+note = "Ends Account::model_values; the stream goes on after it."
+
+[[tws_callbacks]]
+official = "securityDefinitionOptionalParameter"
+status = "api"
+target = "Contracts::option_chains"
+
+[[tws_callbacks]]
+official = "securityDefinitionOptionalParameterEnd"
+status = "internal"
+note = "Ends Contracts::option_chains."
+
+[[tws_callbacks]]
+official = "softDollarTiers"
+status = "api"
+target = "Orders::soft_dollar_tiers"
+
+[[tws_callbacks]]
+official = "familyCodes"
+status = "api"
+target = "Account::family_codes"
+
+[[tws_callbacks]]
+official = "symbolSamples"
+status = "api"
+target = "Contracts::search"
+
+[[tws_callbacks]]
+official = "historicalDataEnd"
+status = "internal"
+note = "Ends History::bars and History::schedule; History::stream goes on with updates."
+
+[[tws_callbacks]]
+official = "mktDepthExchanges"
+status = "api"
+target = "Market::depth_exchanges"
+
+[[tws_callbacks]]
+official = "tickNews"
+status = "api"
+target = "News::ticks"
+note = "NewsTickStream items (NewsHeadline)."
+
+[[tws_callbacks]]
+official = "smartComponents"
+status = "api"
+target = "Contracts::smart_components"
+
+[[tws_callbacks]]
+official = "tickReqParams"
+status = "api"
+target = "Quote::min_tick"
+note = "Also Quote::bbo_exchange and Quote::snapshot_permissions."
+
+[[tws_callbacks]]
+official = "newsProviders"
+status = "api"
+target = "News::providers"
+
+[[tws_callbacks]]
+official = "newsArticle"
+status = "api"
+target = "News::article"
+
+[[tws_callbacks]]
+official = "historicalNews"
+status = "api"
+target = "News::headlines"
+
+[[tws_callbacks]]
+official = "historicalNewsEnd"
+status = "internal"
+note = "Ends News::headlines. Its hasMore flag is not returned; page with the time of the oldest headline."
+
+[[tws_callbacks]]
+official = "headTimestamp"
+status = "api"
+target = "History::earliest"
+
+[[tws_callbacks]]
+official = "histogramData"
+status = "api"
+target = "History::histogram"
+
+[[tws_callbacks]]
+official = "historicalDataUpdate"
+status = "api"
+target = "History::stream"
+note = "BarStream items after the first bars."
+
+[[tws_callbacks]]
+official = "rerouteMktDataReq"
+status = "api"
+target = "Error::MarketDataRerouted"
+note = "IB's docs and samples only report the reroute (IB has no market data for stock and forex CFDs); Market::quote, Market::quote_with and QuoteStream end with this error, which names the conId and exchange of the underlying to request."
+
+[[tws_callbacks]]
+official = "rerouteMktDepthReq"
+status = "api"
+target = "Error::MarketDataRerouted"
+note = "DepthStream ends with this error, which names the conId and exchange of the underlying to request."
+
+[[tws_callbacks]]
+official = "marketRule"
+status = "api"
+target = "Contracts::market_rule"
+
+[[tws_callbacks]]
+official = "pnl"
+status = "api"
+target = "Account::pnl"
+
+[[tws_callbacks]]
+official = "pnlSingle"
+status = "api"
+target = "Account::position_pnl"
+
+[[tws_callbacks]]
+official = "historicalTicks"
+status = "api"
+target = "History::ticks"
+note = "Midpoint ticks; also the history of Market::ticks (TickOptions::history_ticks)."
+
+[[tws_callbacks]]
+official = "historicalTicksBidAsk"
+status = "api"
+target = "History::ticks"
+note = "Bid/ask ticks; also the history of Market::ticks."
+
+[[tws_callbacks]]
+official = "historicalTicksLast"
+status = "api"
+target = "History::ticks"
+note = "Trades; also the history of Market::ticks."
+
+[[tws_callbacks]]
+official = "tickByTickAllLast"
+status = "api"
+target = "Market::ticks"
+
+[[tws_callbacks]]
+official = "tickByTickBidAsk"
+status = "api"
+target = "Market::ticks"
+
+[[tws_callbacks]]
+official = "tickByTickMidPoint"
+status = "api"
+target = "Market::ticks"
+
+[[tws_callbacks]]
+official = "orderBound"
+status = "api"
+target = "Orders::bound"
+note = "A stream of the connection, not a TradeUpdate: TWS can bind an order before it sends that order, so no Trade may exist yet."
+
+[[tws_callbacks]]
+official = "completedOrder"
+status = "api"
+target = "Orders::completed"
+
+[[tws_callbacks]]
+official = "completedOrdersEnd"
+status = "internal"
+note = "Ends Orders::completed."
+
+[[tws_callbacks]]
+official = "replaceFAEnd"
+status = "api"
+target = "Advisor::replace"
+note = "TWS's confirmation text."
+
+[[tws_callbacks]]
+official = "wshMetaData"
+status = "api"
+target = "Wsh::meta"
+
+[[tws_callbacks]]
+official = "wshEventData"
+status = "api"
+target = "Wsh::events"
+
+[[tws_callbacks]]
+official = "historicalSchedule"
+status = "api"
+target = "History::schedule"
+
+[[tws_callbacks]]
+official = "userInfo"
+status = "api"
+target = "Client::user_info"
+
+[[tws_callbacks]]
+official = "configResponse"
+status = "api"
+target = "Client::config"
+note = "A ProtoBuf-only callback (server version 219 or newer)."
+
+[[tws_callbacks]]
+official = "updateConfigResponse"
+status = "api"
+target = "Client::update_config"
+note = "A ProtoBuf-only callback (server version 221 or newer)."

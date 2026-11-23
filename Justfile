@@ -26,14 +26,21 @@ node-test:
     @cargo build -q -p ibkit-cli
     @cd crates/ibkit-node && bun install --silent && cargo clippy -q --all-targets -- -D warnings && bun run build:native:debug >/dev/null && bunx tsc -p tsconfig.json --noEmit && bun test
 
-# Regenerate the Node client request methods from the Rust request table.
-gen-node-client:
-    @uv run --no-project python scripts/gen_node_client.py
-
 # Regenerate the Python data classes and TypeScript types from the Rust defaults.
 gen-python-types:
     @cargo run -q -p ibkit --example dump_defaults > target/defaults.json
     @uv run --no-project python scripts/gen_python_types.py target/defaults.json
+    @uv run --no-project python crates/ibkit-py/scripts/gen_tws_models.py target/defaults.json
+
+# Regenerate the TypeScript TWS models from the Rust types and defaults.
+gen-node-models:
+    @cargo run -q -p ibkit --example dump_defaults > target/defaults.json
+    @uv run --no-project python crates/ibkit-node/scripts/gen_tws_models.py
+
+# Regenerate the Python and TypeScript Web API bindings from the Rust code.
+gen-web:
+    @uv run --no-project python crates/ibkit-py/scripts/gen_web.py
+    @uv run --no-project python crates/ibkit-node/scripts/gen_web.py
 
 # Print decode, encode and pipeline throughput.
 bench:
@@ -72,3 +79,11 @@ openapi:
 soak *args:
     cargo build --release --locked -p ibkit-cli
     scripts/soak.sh {{args}}
+
+# Run every release gate and build one native archive without publishing.
+release-check version target="":
+    @scripts/release.sh check "{{ version }}" "{{ target }}"
+
+# Check, confirm, tag, and publish a release from a clean main branch.
+release version target="":
+    @scripts/release.sh release "{{ version }}" "{{ target }}"

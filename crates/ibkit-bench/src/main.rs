@@ -4,10 +4,10 @@
 
 #![allow(clippy::useless_vec)]
 
+use ibkit::compat::ib_async::{Contract, Event, IB, IbOptions, Order};
 use ibkit::tws::testing::{FakeTws, FakeTwsConfig, frame};
 use ibkit::tws::wire::{FieldWriter, FrameBuffer};
 use ibkit::tws::{decode, encode, tws_msg};
-use ibkit::{Contract, Event, IB, IbOptions, Order};
 use std::hint::black_box;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -166,8 +166,8 @@ fn bench_fix_parse() {
 async fn bench_pipeline() {
     let tws = FakeTws::with(FakeTwsConfig::default(), Arc::new(|_| vec![])).await;
     let opts = IbOptions {
-        connect: ibkit::ConnectOptions::new("127.0.0.1", tws.port(), 1),
-        fetch: ibkit::StartupFetch {
+        connect: ibkit::compat::ib_async::ConnectOptions::new("127.0.0.1", tws.port(), 1),
+        fetch: ibkit::compat::ib_async::StartupFetch {
             positions: false,
             orders_open: false,
             orders_complete: false,

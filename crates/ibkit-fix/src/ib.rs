@@ -22,7 +22,8 @@ use crate::message::{Message, utc_timestamp};
 use crate::tags::{self, msg_type};
 use chrono::TimeZone;
 use ibkit_tws::consts::{UNSET_DOUBLE, UNSET_INTEGER};
-use ibkit_tws::types::{Contract, Order, OrderCondition};
+use ibkit_tws::types::{CompeteOffset, Contract, Order, OrderCondition};
+use serde::{Deserialize, Serialize};
 
 /// A contract or order that cannot be expressed in IB's FIX dialect.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -183,19 +184,19 @@ fn add_instrument(m: &mut Message, c: &Contract) {
 fn check_instrument(c: &Contract) -> Result<(), MappingError> {
     if c.exchange == "SMART" && c.currency.is_empty() && c.primary_exchange.is_empty() {
         return err(format!(
-            "contract {} routes to SMART without currency or primary exchange; IB needs tag 15 or 207 with 100=SMART, so set contract.currency (and ideally primary_exchange)",
+            "contract {} routes to SMART without currency or primary exchange; IB needs tag 15 or 207 with 100=SMART, so set the contract's currency (and ideally its primary exchange)",
             c.symbol
         ));
     }
     if matches!(c.sec_type.as_str(), "FUT" | "FOP") && c.exchange == "SMART" {
         return err(format!(
-            "contract {} is a future on SMART; IB has no SMART routing for futures, so set contract.exchange to the futures exchange",
+            "contract {} is a future on SMART; IB has no SMART routing for futures, so set the contract's exchange to the futures exchange (for example CME)",
             c.symbol
         ));
     }
     if c.sec_type == "BOND" && (c.sec_id_type != "ISIN" || c.sec_id.is_empty()) {
         return err(format!(
-            "bond {} has no ISIN; IB identifies bonds only by 48=<ISIN> 22=4, so set contract.sec_id_type = \"ISIN\" and contract.sec_id",
+            "bond {} has no ISIN; IB identifies bonds only by 48=<ISIN> 22=4, so set the contract's security id type to \"ISIN\" and its security id to the ISIN",
             c.symbol
         ));
     }
@@ -324,14 +325,14 @@ fn add_order_type(m: &mut Message, o: &Order, inst: &mut ExecInst) -> Result<(),
             if let Some(v) = set_i(o.min_compete_size) {
                 m.push(tags::MIN_COMPETE_SIZE, v);
             }
-            match set(o.compete_against_best_offset) {
-                Some(v) if v.is_infinite() => {
+            match o.compete_against_best_offset {
+                Some(CompeteOffset::UpToMid) => {
                     m.push(tags::COMPETE_AGAINST_BEST_OFFSET, "UpToMid");
                 }
-                Some(v) => {
+                Some(CompeteOffset::Offset(v)) if set(v).is_some() => {
                     m.push_f64(tags::COMPETE_AGAINST_BEST_OFFSET, v);
                 }
-                None => {}
+                Some(CompeteOffset::Offset(_)) | None => {}
             }
             if let Some(v) = set(o.mid_offset_at_whole) {
                 m.push_f64(tags::EVEN_MID_OFFSET, v);
@@ -391,7 +392,9 @@ fn add_order_type(m: &mut Message, o: &Order, inst: &mut ExecInst) -> Result<(),
         }
         "VOL" => {
             let Some(vol) = set(o.volatility) else {
-                return err("VOL order has no volatility; set order.volatility (percent)".into());
+                return err(
+                    "the VOL order has no volatility; set the order's volatility in percent".into(),
+                );
             };
             m.push(tags::ORD_TYPE, "2")
                 .push_f64(tags::IMP_VOLATILITY, vol)
@@ -600,7 +603,7 @@ fn add_barrier(m: &mut Message, o: &Order) -> Result<(), MappingError> {
         }
     };
     let Some(trigger) = set(o.trigger_price) else {
-        return err("an adjustable stop needs order.trigger_price (the barrier price)".into());
+        return err("the order is an adjustable stop without a trigger price; set the order's trigger price (the barrier price)".into());
     };
     m.push(tags::NO_BARRIERS, 1)
         .push_f64(tags::BARRIER_PRICE, trigger);
@@ -805,7 +808,7 @@ fn add_order_common(m: &mut Message, o: &Order) -> Result<(), MappingError> {
         }
         other => {
             return err(format!(
-                "hedge type {other:?} has no IB FIX mapping; IB's FIX engine supports pair trades (hedge_type \"P\"); send delta hedges of volatility orders as a separate order with OrderExtras::delta_hedge"
+                "hedge type {other:?} has no IB FIX mapping; IB's FIX engine supports pair trades (hedge type \"P\") only; send the delta hedge of a volatility order as a separate order marked as a delta hedge in its extras"
             ));
         }
     }
@@ -817,7 +820,7 @@ fn add_order_common(m: &mut Message, o: &Order) -> Result<(), MappingError> {
 fn require_account(o: &Order, what: &str) -> Result<(), MappingError> {
     if o.account.is_empty() {
         return err(format!(
-            "{what} has no account; IB requires Account (tag 1) on orders, so set order.account to the IBKR account id"
+            "{what} has no account; IB requires Account (tag 1) on orders, so set the order's account (or the account when you connect) to the IBKR account id"
         ));
     }
     Ok(())
@@ -858,7 +861,7 @@ pub struct OrderExtras<'a> {
     pub staged: bool,
 }
 
-fn add_extras(m: &mut Message, x: &OrderExtras<'_>) {
+pub(crate) fn add_extras(m: &mut Message, x: &OrderExtras<'_>) {
     if let Some(p) = x.parent_cl_ord_id {
         m.push(tags::PARENT_CLIENT_ID, p);
     }
@@ -915,7 +918,7 @@ pub fn new_order_single_with(
             || extras.sender_location_id.is_none_or(str::is_empty))
     {
         return err(format!(
-            "futures order for {} lacks a field IB requires on futures: set order.manual_order_indicator (1 manual, 0 automated), order.ext_operator and OrderExtras::sender_location_id",
+            "futures order for {} lacks a field IB requires on futures: set the order's manual order indicator (1 manual, 0 automated) and operator, and the sender location id (in the order extras or when you connect)",
             contract.symbol
         ));
     }
@@ -933,7 +936,8 @@ pub fn new_order_single_with(
 }
 
 /// OptionExerciseType (6809) of an [`option_exercise`] request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ExerciseType {
     Exercise,
     /// Lapse: IB accepts only irrevocable lapses, on the last trading day.
@@ -951,16 +955,36 @@ pub fn option_exercise(
     exercise: ExerciseType,
     revocable: bool,
 ) -> Result<Message, MappingError> {
+    option_exercise_with(
+        cl_ord_id,
+        contract,
+        order,
+        exercise,
+        revocable,
+        &OrderExtras::default(),
+    )
+}
+
+/// [`option_exercise`] with [`OrderExtras`]; an exercise of futures options
+/// needs `extras.sender_location_id`, as every futures order does.
+pub fn option_exercise_with(
+    cl_ord_id: &str,
+    contract: &Contract,
+    order: &Order,
+    exercise: ExerciseType,
+    revocable: bool,
+    extras: &OrderExtras<'_>,
+) -> Result<Message, MappingError> {
     if !matches!(contract.sec_type.as_str(), "OPT" | "FOP") {
         return err(format!(
-            "option_exercise got secType {:?}; only options (OPT, FOP) can be exercised",
+            "the exercise got a contract of security type {:?}, but only options (OPT, FOP) can be exercised; give an option contract",
             contract.sec_type
         ));
     }
     if exercise == ExerciseType::Lapse && revocable {
         return err("IB accepts only irrevocable lapses; pass revocable = false".into());
     }
-    let mut m = new_order_single(cl_ord_id, contract, order)?;
+    let mut m = new_order_single_with(cl_ord_id, contract, order, extras)?;
     m.push(
         tags::OPTION_EXERCISE_TYPE,
         match exercise {
@@ -1005,7 +1029,7 @@ pub fn cancel_request(
 ) -> Result<Message, MappingError> {
     if account.is_empty() {
         return err(
-            "cancel_request got an empty account; IB requires Account (tag 1) on cancels".into(),
+            "the cancel has no account, but IB requires Account (tag 1) on cancels; set the account of the order or connection".into(),
         );
     }
     let mut m = Message::new(msg_type::ORDER_CANCEL_REQUEST);
@@ -1074,7 +1098,7 @@ pub fn new_order_multileg(
 ) -> Result<Message, MappingError> {
     if legs.len() < 2 {
         return err(format!(
-            "new_order_multileg got {} legs; pass at least two Leg values",
+            "the combo order got {} legs, but a combo needs at least two; give two or more legs",
             legs.len()
         ));
     }
@@ -1099,7 +1123,7 @@ pub fn new_order_multileg(
     };
     if exchange.is_empty() || contract.currency.is_empty() {
         return err(
-            "the combo contract needs exchange (or primary_exchange) and currency; IB requires SecurityExchange (207) and Currency (15) on multileg orders".into(),
+            "the combo contract needs an exchange (or primary exchange) and a currency; IB requires SecurityExchange (207) and Currency (15) on multileg orders".into(),
         );
     }
     let mut m = Message::new(msg_type::NEW_ORDER_MULTILEG);
@@ -1145,7 +1169,7 @@ pub fn new_order_multileg(
             "C" => "C",
             other => {
                 return err(format!(
-                    "leg {} open_close is {other:?}; use \"O\" or \"C\"",
+                    "leg {} has the open/close value {other:?}; use \"O\" (open) or \"C\" (close), or leave it empty for open",
                     i + 1
                 ));
             }
@@ -1201,7 +1225,8 @@ pub fn multileg_cancel_replace(
 }
 
 /// AllocTransType (71) of an [`allocation_instruction`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum AllocTransType {
     New,
     /// Replace the allocation `ref_alloc_id`.
@@ -1234,12 +1259,12 @@ pub fn allocation_instruction(
     };
     if trans_type != AllocTransType::New && ref_alloc_id.is_none_or(str::is_empty) {
         return err(format!(
-            "{trans_type:?} allocation {alloc_id} has no ref_alloc_id; pass the AllocID of the allocation it changes"
+            "{trans_type:?} allocation {alloc_id} names no allocation to change; give the AllocID of the allocation it replaces or cancels"
         ));
     }
     if trans_type != AllocTransType::Cancel && allocations.is_empty() {
         return err(format!(
-            "allocation {alloc_id} has no (clearing broker, quantity) pairs"
+            "allocation {alloc_id} has no brokers; give at least one (clearing broker, quantity) pair"
         ));
     }
     if contract.currency.is_empty() {
@@ -1286,7 +1311,8 @@ fn opt_num(m: &Message, tag: u32) -> Option<f64> {
 }
 
 /// Typed view of an ExecutionReport (35=8).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ExecutionReport {
     pub order_id: String,
     pub cl_ord_id: String,
@@ -1344,11 +1370,27 @@ pub struct ExecutionReport {
     pub pip_exchanges: String,
     /// 1 exercise, 2 lapse, 100 assigned, 101 auto-exercised, 102 expired (6809).
     pub option_exercise_type: String,
+    pub currency: String,
+    /// OrdType (40) as IB sends it (`1` market, `2` limit, `P` pegged, ...).
+    pub ord_type: String,
+    pub stop_px: f64,
+    pub time_in_force: String,
+    /// SecurityExchange (207) and ExDestination (100), sent on fills.
+    pub security_exchange: String,
+    pub ex_destination: String,
+    /// Exchange of the execution (6004).
+    pub exchange: String,
+    pub maturity_month_year: String,
+    pub maturity_day: String,
+    /// `0` put, `1` call.
+    pub put_or_call: String,
+    pub strike_price: f64,
     pub what_if: WhatIf,
 }
 
 /// Margin and commission preview of a what-if (6091=1) order.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct WhatIf {
     pub init_margin: Option<f64>,
     pub maint_margin: Option<f64>,
@@ -1413,6 +1455,17 @@ impl ExecutionReport {
             gtc_expire_time: text(m, tags::GTC_EXPIRE_TIME),
             pip_exchanges: text(m, tags::PIP_EXCHANGES),
             option_exercise_type: text(m, tags::OPTION_EXERCISE_TYPE),
+            currency: text(m, tags::CURRENCY),
+            ord_type: text(m, tags::ORD_TYPE),
+            stop_px: num(m, tags::STOP_PX),
+            time_in_force: text(m, tags::TIME_IN_FORCE),
+            security_exchange: text(m, tags::SECURITY_EXCHANGE),
+            ex_destination: text(m, tags::EX_DESTINATION),
+            exchange: text(m, tags::EXCHANGE),
+            maturity_month_year: text(m, tags::MATURITY_MONTH_YEAR),
+            maturity_day: text(m, tags::MATURITY_DAY),
+            put_or_call: text(m, tags::PUT_OR_CALL),
+            strike_price: num(m, tags::STRIKE_PRICE),
             what_if: WhatIf {
                 init_margin: opt_num(m, tags::INIT_MARGIN),
                 maint_margin: opt_num(m, tags::MAINT_MARGIN),
@@ -1457,7 +1510,8 @@ impl ExecutionReport {
 }
 
 /// Typed view of an OrderCancelReject (35=9).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct OrderCancelReject {
     pub order_id: String,
     pub cl_ord_id: String,
@@ -1484,13 +1538,25 @@ impl OrderCancelReject {
     }
 }
 
-/// Typed view of a News/Bulletin message (35=B).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Urgency (61) of a [`Bulletin`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Urgency {
+    #[default]
+    Normal,
+    Flash,
+    Background,
+}
+
+/// Typed view of a News/Bulletin message (35=B): system and exchange status
+/// that IB sends when the session is set up for bulletins.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Bulletin {
     pub headline: String,
     pub daily_new_id: String,
-    /// 0 normal, 1 flash, 2 background.
-    pub urgency: String,
+    pub urgency: Urgency,
+    /// The exchange the bulletin is about (207); empty or `ALL` for all.
     pub exchange: String,
 }
 
@@ -1499,18 +1565,34 @@ impl Bulletin {
         (m.msg_type == msg_type::NEWS).then(|| Self {
             headline: text(m, tags::HEADLINE),
             daily_new_id: text(m, tags::DAILY_NEW_ID),
-            urgency: text(m, tags::URGENCY),
+            urgency: match m.get(tags::URGENCY) {
+                Some("1") => Urgency::Flash,
+                Some("2") => Urgency::Background,
+                _ => Urgency::Normal,
+            },
             exchange: text(m, tags::SECURITY_EXCHANGE),
         })
     }
 }
 
+/// AllocStatus (87) of an [`AllocationAck`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AllocStatus {
+    /// IB has the instruction; it decides after the allocation deadline.
+    Received,
+    Accepted,
+    Rejected,
+    Unknown,
+}
+
 /// Typed view of an AllocationAck (35=P).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct AllocationAck {
     pub alloc_id: String,
     pub trade_date: String,
-    /// 0 accepted, 1 rejected, 3 received.
+    /// 0 accepted, 1 rejected, 3 received; see [`AllocationAck::status`].
     pub alloc_status: String,
     pub reject_code: String,
     pub text: String,
@@ -1527,12 +1609,13 @@ impl AllocationAck {
         })
     }
 
-    pub fn status_name(&self) -> &'static str {
+    pub fn status(&self) -> AllocStatus {
         match self.alloc_status.as_str() {
-            "0" => "Accepted",
-            "1" => "Rejected",
-            "3" => "Received",
-            _ => "Unknown",
+            "0" => AllocStatus::Accepted,
+            "1" => AllocStatus::Rejected,
+            // IB's manual gives 3 in its table and example, and 2 in its text.
+            "2" | "3" => AllocStatus::Received,
+            _ => AllocStatus::Unknown,
         }
     }
 }

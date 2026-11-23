@@ -3,7 +3,7 @@
 
 use ibkit_web::oauth::*;
 use ibkit_web::ws::{WsAuth, WsClient, parse_message, topics};
-use ibkit_web::{WebClient, WebConfig, WebOrder};
+use ibkit_web::{Client, WebConfig};
 use std::collections::BTreeMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -103,13 +103,6 @@ fn bad_key_error_explains_the_fix() {
     assert!(err.to_string().contains("Pass the PEM text of the key"));
 }
 
-/// Minimal HTTP/1.1 server answering each request with `body`; returns the
-/// base URL and a receiver of raw requests.
-async fn http_server(body: &'static str) -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
-    let (root, rx) = http_server_seq(vec![body.into()]).await;
-    (format!("{root}/v1/api"), rx)
-}
-
 /// HTTP server answering the n-th request with `bodies[n]` (the last one
 /// repeats); `{root}` in a body becomes the server's `http://host:port`.
 async fn http_server_seq(
@@ -161,95 +154,18 @@ async fn http_server_seq(
 }
 
 #[tokio::test]
-async fn rest_client_sends_paths_queries_and_bodies() {
-    let (url, mut requests) = http_server(r#"[{"id":"abc","message":["confirm?"]}]"#).await;
-    let web = WebClient::new(WebConfig {
-        base_url: url,
-        ..Default::default()
-    })
-    .unwrap();
-    let snap = web
-        .live_marketdata_snapshot(&[265598, 8314], &["31", "84"])
-        .await
-        .unwrap();
-    assert_eq!(snap[0]["id"], "abc");
-    let req = requests.recv().await.unwrap();
-    assert!(
-        req.starts_with(
-            "GET /v1/api/iserver/marketdata/snapshot?conids=265598%2C8314&fields=31%2C84 HTTP/1.1"
-        ),
-        "{req}"
-    );
-
-    let order = WebOrder {
-        conid: 265598,
-        order_type: "LMT".into(),
-        price: Some(150.0),
-        side: "BUY".into(),
-        tif: "DAY".into(),
-        quantity: 10.0,
-        manual_indicator: Some(false),
-        ext_operator: Some("algo1".into()),
-        ..Default::default()
-    };
-    web.place_order("DU1", &[order]).await.unwrap();
-    let req = requests.recv().await.unwrap();
-    assert!(
-        req.starts_with("POST /v1/api/iserver/account/DU1/orders HTTP/1.1"),
-        "{req}"
-    );
-    let body: serde_json::Value =
-        serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-    assert_eq!(
-        body,
-        serde_json::json!({"orders": [{"conid": 265598, "orderType": "LMT", "outsideRTH": false, "price": 150.0, "quantity": 10.0, "side": "BUY", "tif": "DAY", "manualIndicator": false, "extOperator": "algo1"}]}),
-        "{req}"
-    );
-
-    web.cancel_order("DU1", 42, Some(false), Some("algo1"), None)
-        .await
-        .unwrap();
-    let req = requests.recv().await.unwrap();
-    assert!(
-        req.starts_with(
-            "DELETE /v1/api/iserver/account/DU1/order/42?manualIndicator=false&extOperator=algo1 HTTP/1.1"
-        ),
-        "{req}"
-    );
-
-    web.marketdata_history_by_conid(
-        265598,
-        "1h",
-        None,
-        Some("1d"),
-        None,
-        None,
-        Some(1),
-        Some("Bid_Ask"),
-    )
-    .await
-    .unwrap();
-    let req = requests.recv().await.unwrap();
-    assert!(
-        req.starts_with(
-            "GET /v1/api/iserver/marketdata/history?conid=265598&bar=1h&period=1d&direction=1&source=Bid_Ask HTTP/1.1"
-        ),
-        "{req}"
-    );
-    let old: WebOrder = serde_json::from_value(serde_json::json!({"conid": 1, "orderType": "MKT", "outsideRth": true, "side": "BUY", "tif": "DAY", "quantity": 1.0})).unwrap();
-    assert!(old.outside_rth, "the outsideRth spelling is still read");
-}
-
-#[tokio::test]
 async fn oauth_requests_need_a_live_session_token() {
     let cfg = OAuthConfig::new("CONS", "TOKEN", "c2VjcmV0", "", "", PRIME);
-    let web = WebClient::new(WebConfig {
+    let client = Client::new(WebConfig {
         base_url: "http://127.0.0.1:9/v1/api".into(),
         ..WebConfig::oauth(cfg)
     })
     .unwrap();
-    let err = web.portfolio_accounts().await.unwrap_err();
-    assert!(err.to_string().contains("call oauth_init"), "{err}");
+    let err = client.portfolio().accounts().await.unwrap_err();
+    assert!(
+        err.to_string().contains("start the OAuth 1.0a session"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -430,33 +346,6 @@ async fn ws_client_fails_when_the_session_is_not_confirmed() {
 }
 
 #[tokio::test]
-async fn order_confirmation_stops_after_the_reply_limit() {
-    let (url, _requests) = http_server(r#"[{"id":"q1","message":["Are you sure?"]}]"#).await;
-    let web = WebClient::new(WebConfig {
-        base_url: url,
-        ..Default::default()
-    })
-    .unwrap();
-    let order = WebOrder {
-        conid: 1,
-        order_type: "MKT".into(),
-        side: "BUY".into(),
-        tif: "DAY".into(),
-        quantity: 1.0,
-        ..Default::default()
-    };
-    let err = web
-        .place_order_confirmed("DU1", &[order], 2)
-        .await
-        .unwrap_err();
-    assert!(
-        err.to_string()
-            .contains("still need confirmation after 2 replies"),
-        "{err}"
-    );
-}
-
-#[tokio::test]
 async fn http_errors_name_the_method_url_and_status() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -471,12 +360,12 @@ async fn http_errors_name_the_method_url_and_status() {
         );
         let _ = sock.write_all(resp.as_bytes()).await;
     });
-    let web = WebClient::new(WebConfig {
+    let client = Client::new(WebConfig {
         base_url: format!("http://{addr}/v1/api"),
         ..Default::default()
     })
     .unwrap();
-    let err = web.iserver_accounts().await.unwrap_err();
+    let err = client.accounts().list().await.unwrap_err();
     let text = err.to_string();
     assert!(
         text.contains("GET")
@@ -499,15 +388,19 @@ async fn oauth2_exchanges_assertions_for_a_bearer_token() {
     .await;
     let mut cfg = OAuth2Config::new("client", "kid", "user1", &pem, "1.2.3.4");
     cfg.auth_url = root.clone();
-    let web = WebClient::new(WebConfig {
+    let client = Client::new(WebConfig {
         base_url: format!("{root}/v1/api"),
         ..WebConfig::oauth2(cfg)
     })
     .unwrap();
-    let err = web.portfolio_accounts().await.unwrap_err();
-    assert!(err.to_string().contains("call oauth2_init"), "{err}");
+    let err = client.portfolio().accounts().await.unwrap_err();
+    assert!(
+        err.to_string().contains("start the OAuth 2.0 session"),
+        "{err}"
+    );
+    assert_eq!(client.live_session_token(), None);
 
-    web.oauth2_init(true).await.unwrap();
+    client.auth().oauth2_init(true).await.unwrap();
     let token = requests.recv().await.unwrap();
     assert!(
         token.starts_with("POST /oauth2/api/v1/token HTTP/1.1"),
@@ -545,7 +438,8 @@ async fn oauth2_exchanges_assertions_for_a_bearer_token() {
         init.to_lowercase().contains("authorization: bearer tok-1"),
         "{init}"
     );
-    assert_eq!(web.live_session_token().as_deref(), Some("tok-1"));
+    assert_eq!(client.live_session_token().as_deref(), Some("tok-1"));
+    assert!(client.live_session_token_expiration() > 0);
 }
 
 #[tokio::test]
@@ -595,189 +489,31 @@ async fn flex_download_polls_until_the_statement_is_ready() {
     .await
     .unwrap_err();
     assert!(err.to_string().contains("1012 Token has expired."), "{err}");
-}
 
-#[tokio::test]
-async fn alert_event_contract_and_fa_endpoints_use_documented_paths() {
-    let (url, mut requests) = http_server("{}").await;
-    let web = WebClient::gateway(&url).unwrap();
-    web.activate_alert("DU1", 9, true).await.unwrap();
-    web.alert_details(9).await.unwrap();
-    web.forecast_market(766914406, Some("FORECASTX"))
+    // The client's Flex statement uses the Flex URL of its config.
+    let (root, mut requests) = http_server_seq(vec![
+        "<FlexStatementResponse><Status>Success</Status><ReferenceCode>R2</ReferenceCode><Url>{root}/GetStatement</Url></FlexStatementResponse>".into(),
+        r#"<FlexQueryResponse queryName="q2"/>"#.into(),
+    ])
+    .await;
+    let client = Client::new(WebConfig {
+        flex_url: root,
+        ..Default::default()
+    })
+    .unwrap();
+    let xml = client
+        .flex()
+        .statement("TOKEN", "456", ibkit_web::flex::FlexPeriod::Saved)
         .await
         .unwrap();
-    web.fa_allocation_group_delete("g1").await.unwrap();
-    web.fyi_set_email_delivery(false).await.unwrap();
-    web.server_prompt_reply(5, "r1", "Yes").await.unwrap();
-    let mut next = async || requests.recv().await.unwrap();
-    let r = next().await;
+    assert!(xml.contains("q2"), "{xml}");
     assert!(
-        r.starts_with("POST /v1/api/iserver/account/DU1/alert/activate "),
-        "{r}"
-    );
-    let body: serde_json::Value =
-        serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-    assert_eq!(body, serde_json::json!({"alertId": 9, "alertActive": 1}));
-    assert!(
-        next()
+        requests
+            .recv()
             .await
-            .starts_with("GET /v1/api/iserver/account/alert/9?type=Q ")
+            .unwrap()
+            .starts_with("GET /SendRequest?t=TOKEN&q=456&v=3 ")
     );
-    assert!(next().await.starts_with(
-        "GET /v1/api/forecast/contract/market?underlyingConid=766914406&exchange=FORECASTX "
-    ));
-    assert!(
-        next()
-            .await
-            .starts_with("POST /v1/api/iserver/account/allocation/group/delete ")
-    );
-    assert!(
-        next()
-            .await
-            .starts_with("PUT /v1/api/fyi/deliveryoptions/email?enabled=false ")
-    );
-    let r = next().await;
-    assert!(r.starts_with("POST /v1/api/iserver/notification "), "{r}");
-    let body: serde_json::Value =
-        serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-    assert_eq!(
-        body,
-        serde_json::json!({"orderId": 5, "reqId": "r1", "text": "Yes"})
-    );
-
-    web.pa_allocation(&["U1".into()], "ASSET_CLASS", Some("EUR"), None, None)
-        .await
-        .unwrap();
-    let r = next().await;
-    assert!(r.starts_with("POST /v1/api/pa/allocation "), "{r}");
-    let body: serde_json::Value =
-        serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-    assert_eq!(
-        body,
-        serde_json::json!({"acctIds": ["U1"], "type": "ASSET_CLASS", "currency": "EUR"})
-    );
-    web.fa_model_rebalance_to_existing_targets(&serde_json::json!({"reqID": 1, "model": "m1"}))
-        .await
-        .unwrap();
-    assert!(
-        next()
-            .await
-            .starts_with("POST /v1/api/fa/model/rebalance/to-existing-targets ")
-    );
-    web.fa_allocation_models().await.unwrap();
-    assert!(
-        next()
-            .await
-            .starts_with("GET /v1/api/iserver/account/allocation/models ")
-    );
-}
-
-/// Claims of a compact JWT (no signature check).
-fn jwt_claims(jwt: &str) -> serde_json::Value {
-    use base64::Engine;
-    let part = jwt.split('.').nth(1).expect("claims part");
-    serde_json::from_slice(
-        &base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(part)
-            .expect("base64url"),
-    )
-    .expect("json claims")
-}
-
-#[tokio::test]
-async fn gw_endpoints_use_the_access_token_and_signed_jwt_bodies() {
-    use ibkit_web::OAuth2Config;
-    use rsa::pkcs1::EncodeRsaPrivateKey;
-    let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 1024).unwrap();
-    let pem = key.to_pkcs1_pem(rsa::pkcs8::LineEnding::LF).unwrap();
-    let (root, mut requests) =
-        http_server_seq(vec![r#"{"access_token":"acc-1","expires_in":600}"#.into()]).await;
-    let mut cfg = OAuth2Config::new("client", "kid", "user1", &pem, "1.2.3.4");
-    cfg.auth_url = root.clone();
-    cfg.scope = "accounts.read bank-instructions.write restrictions.read".into();
-    let web = WebClient::new(WebConfig::oauth2(cfg)).unwrap();
-
-    web.am_account_status("U123").await.unwrap();
-    let token = requests.recv().await.unwrap();
-    assert!(token.starts_with("POST /oauth2/api/v1/token "), "{token}");
-    assert!(
-        token.contains("scope=accounts.read+bank-instructions.write+restrictions.read"),
-        "{token}"
-    );
-    let get = requests.recv().await.unwrap();
-    assert!(
-        get.starts_with("GET /gw/api/v1/accounts/U123/status "),
-        "{get}"
-    );
-    assert!(
-        get.to_lowercase().contains("authorization: bearer acc-1"),
-        "{get}"
-    );
-
-    // The access token is reused; a JSON query object is sent as one string.
-    web.am_accounts_status(&serde_json::json!({"startDate": "2026-01-15"}))
-        .await
-        .unwrap();
-    let get = requests.recv().await.unwrap();
-    assert!(
-        get.starts_with(
-            "GET /gw/api/v1/accounts/status?accountStatusRequest=%7B%22startDate%22%3A%222026-01-15%22%7D "
-        ),
-        "{get}"
-    );
-
-    web.am_bank_instruction(&serde_json::json!({"instructionType": "ACH_INSTRUCTION", "instruction": {"clientInstructionId": 7}}))
-        .await
-        .unwrap();
-    let post = requests.recv().await.unwrap();
-    assert!(
-        post.starts_with("POST /gw/api/v1/bank-instructions "),
-        "{post}"
-    );
-    let lower = post.to_lowercase();
-    assert!(lower.contains("content-type: application/jwt"), "{post}");
-    assert!(lower.contains("authorization: bearer acc-1"), "{post}");
-    let claims = jwt_claims(post.split("\r\n\r\n").nth(1).unwrap());
-    assert_eq!(claims["instructionType"], "ACH_INSTRUCTION");
-    assert_eq!(claims["instruction"]["clientInstructionId"], 7);
-    assert_eq!(claims["iss"], "client");
-    assert_eq!(
-        claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap(),
-        60
-    );
-
-    web.restrictions_for_user("F100", "master1", "trader2", true)
-        .await
-        .unwrap();
-    let get = requests.recv().await.unwrap();
-    assert!(
-        get.starts_with(
-            "GET /gw/api/v1/restrictions/user?masterUserName=master1&isEmpTrack=T&userName=trader2 "
-        ),
-        "{get}"
-    );
-    let auth = get
-        .lines()
-        .find_map(|l| l.strip_prefix("authorization: Bearer "))
-        .expect("bearer JWT");
-    assert_eq!(jwt_claims(auth)["accountId"], "F100");
-
-    let file = web.tax_voucher_download("R1").await.unwrap();
-    assert_eq!(
-        file,
-        br#"{"access_token":"acc-1","expires_in":600}"#.to_vec()
-    );
-    let get = requests.recv().await.unwrap();
-    assert!(
-        get.starts_with("GET /gw/api/v1/tax-vouchers/R1/download "),
-        "{get}"
-    );
-
-    let err = web
-        .am_bank_instruction(&serde_json::json!(["not", "an", "object"]))
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("must be a JSON object"), "{err}");
 }
 
 #[tokio::test]
@@ -790,12 +526,12 @@ async fn oauth1_third_party_token_requests_are_rsa_signed() {
     ])
     .await;
     let cfg = OAuthConfig::new("CONS", "", "", "", &pem, PRIME);
-    let web = WebClient::new(WebConfig {
+    let client = Client::new(WebConfig {
         base_url: format!("{root}/v1/api"),
         ..WebConfig::oauth(cfg)
     })
     .unwrap();
-    assert_eq!(web.oauth_request_token().await.unwrap(), "a1b2c3");
+    assert_eq!(client.auth().request_token().await.unwrap(), "a1b2c3");
     let req = requests.recv().await.unwrap();
     assert!(
         req.starts_with("POST /v1/api/oauth/request_token "),
@@ -808,8 +544,8 @@ async fn oauth1_third_party_token_requests_are_rsa_signed() {
     );
     assert!(!req.contains("oauth_token="), "no access token yet: {req}");
 
-    let answer = web.oauth_access_token("a1b2c3", "v9").await.unwrap();
-    assert_eq!(answer["oauth_token_secret"], "c2VjcmV0");
+    let answer = client.auth().access_token("a1b2c3", "v9").await.unwrap();
+    assert_eq!(answer.oauth_token_secret.as_deref(), Some("c2VjcmV0"));
     let req = requests.recv().await.unwrap();
     assert!(req.starts_with("POST /v1/api/oauth/access_token "), "{req}");
     assert!(

@@ -111,6 +111,11 @@ pub struct Fill {
     pub contract: Contract,
     pub execution: Execution,
     pub commission_report: CommissionReport,
+    /// The realized P&L of the commission report, `None` when TWS sent
+    /// none; `commission_report.realized_pnl` shows that as 0, as ib_async
+    /// does.
+    #[serde(skip)]
+    pub(crate) realized_pnl: Option<f64>,
     pub time: Timestamp,
 }
 

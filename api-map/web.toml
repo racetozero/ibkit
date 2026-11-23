@@ -1,0 +1,1539 @@
+# Where each operation of IBKR's Web API is in ibkit's API.
+#
+# The operations are the union of two OpenAPI documents:
+#   - "IB REST API" 2.41.0, https://api.ibkr.com/gw/api/v3/api-docs (193 operations);
+#   - the older Client Portal Web API spec, https://www.interactivebrokers.com/api/doc.json
+#     (Swagger 2, base path /v1/api): the 23 operations that 2.41.0 does not have;
+# and, at the end, three endpoints that the old WebClient sends and that neither
+# document has.
+#
+# `scripts/gen_web_api.py` reads this file and the specs and generates
+# `crates/ibkit-web/src/api/generated/`. `scripts/check_api_map.py` checks that
+# every target exists, and with `--openapi <spec.json>` that every operation of
+# that spec has a row.
+#
+# operation     "METHOD path", the path exactly as the spec writes it (Client
+#               Portal paths get the /v1/api base path; `:id` becomes `{id}`).
+# aliases       other spellings of the same operation in the other spec
+#               (the Client Portal spec writes :id for {alertId}).
+# operation_id  IBKR's operationId (2.41.0 only; the Client Portal spec has none).
+#               IBKR's ids are not unique or consistent, so the names here are
+#               curated and do not follow them.
+# handwritten   true when the method is written by hand in
+#               crates/ibkit-web/src/api/flows.rs: the generator makes its
+#               types but not the method (OAuth signing, endpoints in neither spec).
+# extra_query   query parameters that IBKR accepts and the spec does not list
+#               (the old WebClient sent them); each becomes an optional argument.
+# status:
+#   api          a method of ibkit_web::Client: `target = "Namespace::method"`,
+#                reached as `client.<namespace>().<method>(...)` with the
+#                namespace in snake_case (`FaModels` -> `client.fa_models()`).
+#   deprecated   an older form of another row; `note` names the replacement.
+#                It still has a method, marked #[deprecated], because IBKR may
+#                still serve it.
+#   internal     ibkit sends it for you; `note` says where.
+#   unsupported  no method; `note` says why.
+#
+# Names in the bindings (checked once they exist):
+#   Rust        `impl <Namespace>` with `fn <method>` under crates/ibkit-web/src/api/.
+#   Python      classes `<Namespace>` (sync) and `Async<Namespace>` (asyncio) with
+#               the same snake_case method, under crates/ibkit-py/python/ibkit/web/.
+#   TypeScript  class `<Namespace>` with the method in camelCase
+#               (`place_confirmed` -> `placeConfirmed`), under crates/ibkit-node/ts/web/.
+# The Web API classes live in a `web` directory because the TWS API has classes
+# of the same names (Orders, Contracts).
+
+
+[[web]]
+operation = "POST /gw/api/v1/accounts"
+operation_id = "createAccounts"
+status = "api"
+target = "AccountManagement::create"
+
+[[web]]
+operation = "PATCH /gw/api/v1/accounts"
+operation_id = "updateAccounts"
+status = "api"
+target = "AccountManagement::update"
+
+[[web]]
+operation = "GET /gw/api/v1/accounts"
+operation_id = "listAccounts"
+status = "api"
+target = "AccountManagement::application"
+
+[[web]]
+operation = "POST /gw/api/v1/accounts/documents"
+operation_id = "createAccountsDocuments"
+status = "api"
+target = "AccountManagement::submit_documents"
+
+[[web]]
+operation = "POST /gw/api/v1/accounts/{accountId}/tasks"
+operation_id = "createAccountsTasks"
+status = "api"
+target = "AccountManagement::assign_tasks"
+
+[[web]]
+operation = "PATCH /gw/api/v1/accounts/{accountId}/tasks"
+operation_id = "updateAccountsTasks"
+status = "api"
+target = "AccountManagement::update_tasks"
+
+[[web]]
+operation = "GET /gw/api/v1/accounts/{accountId}/tasks"
+operation_id = "getAccountsTasks"
+status = "api"
+target = "AccountManagement::tasks"
+
+[[web]]
+operation = "POST /gw/api/v1/balances/query"
+operation_id = "createBalancesQuery"
+status = "api"
+target = "Balances::cash"
+
+[[web]]
+operation = "POST /gw/api/v1/bank-instructions"
+operation_id = "createBankInstructions"
+status = "api"
+target = "Banking::manage_bank_instruction"
+
+[[web]]
+operation = "POST /gw/api/v1/bank-instructions/query"
+operation_id = "createBankInstructionsQuery"
+status = "api"
+target = "Banking::bank_instructions"
+
+[[web]]
+operation = "POST /gw/api/v1/bank-instructions:bulk"
+operation_id = "bulkBankInstructions"
+status = "api"
+target = "Banking::manage_bank_instructions_bulk"
+
+[[web]]
+operation = "POST /gw/api/v1/echo/signed-jwt"
+operation_id = "createEchoSignedJwt"
+status = "api"
+target = "Echo::signed_jwt"
+
+[[web]]
+operation = "POST /gw/api/v1/external-asset-transfers"
+operation_id = "createExternalAssetTransfers"
+status = "api"
+target = "Banking::transfer_positions_external"
+note = "Covers ACATS, ATON and ISA transfers, which v2 does not."
+
+[[web]]
+operation = "POST /gw/api/v1/external-asset-transfers:bulk"
+operation_id = "bulkExternalAssetTransfers"
+status = "api"
+target = "Banking::transfer_positions_external_bulk"
+
+[[web]]
+operation = "POST /gw/api/v1/external-cash-transfers"
+operation_id = "createExternalCashTransfers"
+status = "api"
+target = "Banking::transfer_cash_external"
+
+[[web]]
+operation = "POST /gw/api/v1/external-cash-transfers/query"
+operation_id = "createExternalCashTransfersQuery"
+status = "api"
+target = "Banking::withdrawable_cash"
+
+[[web]]
+operation = "POST /gw/api/v1/external-cash-transfers:bulk"
+operation_id = "bulkExternalCashTransfers"
+status = "api"
+target = "Banking::transfer_cash_external_bulk"
+
+[[web]]
+operation = "POST /gw/api/v1/instructions/cancel"
+operation_id = "createInstructionsCancel"
+status = "api"
+target = "Banking::cancel_instruction"
+
+[[web]]
+operation = "POST /gw/api/v1/instructions/cancel:bulk"
+operation_id = "bulkInstructionsCancel"
+status = "api"
+target = "Banking::cancel_instructions_bulk"
+
+[[web]]
+operation = "POST /gw/api/v1/instructions/query"
+operation_id = "createInstructionsQuery"
+status = "api"
+target = "Banking::instruction_history"
+
+[[web]]
+operation = "POST /gw/api/v1/internal-asset-transfers"
+operation_id = "createInternalAssetTransfers"
+status = "api"
+target = "Banking::transfer_positions_internal"
+
+[[web]]
+operation = "POST /gw/api/v1/internal-asset-transfers:bulk"
+operation_id = "bulkInternalAssetTransfers"
+status = "api"
+target = "Banking::transfer_positions_internal_bulk"
+
+[[web]]
+operation = "POST /gw/api/v1/internal-cash-transfers"
+operation_id = "createInternalCashTransfers"
+status = "api"
+target = "Banking::transfer_cash_internal"
+
+[[web]]
+operation = "POST /gw/api/v1/internal-cash-transfers:bulk"
+operation_id = "bulkInternalCashTransfers"
+status = "api"
+target = "Banking::transfer_cash_internal_bulk"
+
+[[web]]
+operation = "POST /gw/api/v1/restrictions"
+operation_id = "applyCSV"
+status = "api"
+target = "Compliance::apply_csv"
+
+[[web]]
+operation = "POST /gw/api/v1/restrictions/verify"
+operation_id = "verifyCSV"
+status = "api"
+target = "Compliance::verify_csv"
+
+[[web]]
+operation = "POST /gw/api/v1/sso-browser-sessions"
+operation_id = "createSsoBrowserSessions"
+status = "api"
+target = "Auth::browser_session"
+
+[[web]]
+operation = "POST /gw/api/v1/sso-sessions"
+operation_id = "createSsoSessions"
+status = "internal"
+note = "Auth::oauth2_init creates the SSO session and keeps its bearer token."
+
+[[web]]
+operation = "POST /gw/api/v1/statements"
+operation_id = "createStatements"
+status = "api"
+target = "Reports::statement"
+
+[[web]]
+operation = "POST /gw/api/v1/tax-documents"
+operation_id = "createTaxDocuments"
+status = "api"
+target = "Reports::tax_document"
+
+[[web]]
+operation = "POST /gw/api/v1/tax-vouchers"
+operation_id = "createTaxVoucherRequests"
+status = "api"
+target = "TaxVouchers::request"
+
+[[web]]
+operation = "POST /gw/api/v1/trade-confirmations"
+operation_id = "createTradeConfirmations"
+status = "api"
+target = "Reports::trade_confirmation"
+
+[[web]]
+operation = "POST /gw/api/v2/external-asset-transfers"
+operation_id = "createExternalAssetTransfers_2"
+status = "api"
+target = "Banking::transfer_positions_external_v2"
+
+[[web]]
+operation = "POST /gw/api/v2/external-asset-transfers:bulk"
+operation_id = "bulkExternalAssetTransfers_2"
+status = "api"
+target = "Banking::transfer_positions_external_v2_bulk"
+
+[[web]]
+operation = "POST /oauth2/api/v1/token"
+operation_id = "generateToken"
+status = "internal"
+note = "The client gets and renews the OAuth 2.0 access token for /gw/api requests and Auth::oauth2_init."
+
+[[web]]
+operation = "POST /v1/api/fa/fa-preset/get"
+operation_id = "getModelPresets"
+status = "api"
+target = "FaModels::presets"
+
+[[web]]
+operation = "POST /v1/api/fa/fa-preset/save"
+operation_id = "setModelPresets"
+status = "api"
+target = "FaModels::set_presets"
+
+[[web]]
+operation = "POST /v1/api/fa/is-full-master"
+operation_id = "isFullMaster"
+status = "api"
+target = "FaModels::is_full_master"
+
+[[web]]
+operation = "POST /v1/api/fa/model/accounts-details"
+operation_id = "getAccountsInModel"
+status = "api"
+target = "FaModels::accounts"
+
+[[web]]
+operation = "POST /v1/api/fa/model/cash-analyzer"
+operation_id = "modelCashAnalyzer"
+status = "api"
+target = "FaModels::cash_analysis"
+
+[[web]]
+operation = "POST /v1/api/fa/model/invest-divest"
+operation_id = "setAccountinvestmentInModel"
+status = "api"
+target = "FaModels::invest_divest"
+
+[[web]]
+operation = "POST /v1/api/fa/model/invest-divest-positions"
+operation_id = "getInvestedAccountsInModel"
+status = "api"
+target = "FaModels::invested_accounts"
+
+[[web]]
+operation = "POST /v1/api/fa/model/list"
+operation_id = "getAllmodels"
+status = "api"
+target = "FaModels::list"
+
+[[web]]
+operation = "POST /v1/api/fa/model/positions"
+operation_id = "getAllModelPositions"
+status = "api"
+target = "FaModels::positions"
+
+[[web]]
+operation = "POST /v1/api/fa/model/rebalance/to-existing-targets"
+operation_id = "rebalanceToExistingTargets"
+status = "api"
+target = "FaModels::rebalance_to_existing_targets"
+
+[[web]]
+operation = "POST /v1/api/fa/model/rebalance/to-new-targets"
+operation_id = "rebalanceToNewTargets"
+status = "api"
+target = "FaModels::rebalance_to_new_targets"
+
+[[web]]
+operation = "POST /v1/api/fa/model/rebalance/to-specific-targets"
+operation_id = "rebalanceToSpecificTargets"
+status = "api"
+target = "FaModels::rebalance_to_specific_targets"
+
+[[web]]
+operation = "POST /v1/api/fa/model/save"
+operation_id = "setModelTargetPositions"
+status = "api"
+target = "FaModels::save_targets"
+
+[[web]]
+operation = "POST /v1/api/fa/model/submit-transfers"
+operation_id = "submitModelOrders"
+status = "api"
+target = "FaModels::submit_transfers"
+
+[[web]]
+operation = "POST /v1/api/fa/model/summary"
+operation_id = "getModelSummarySingle"
+status = "api"
+target = "FaModels::summary"
+
+[[web]]
+operation = "POST /v1/api/fa/model/tws-invest-divest"
+operation_id = "twsInvestDivest"
+status = "api"
+target = "FaModels::tws_invest_divest"
+
+[[web]]
+operation = "POST /v1/api/fyi/deliveryoptions/device"
+operation_id = "modifyFyiDelivery"
+status = "api"
+target = "Notifications::set_device_delivery"
+
+[[web]]
+operation = "POST /v1/api/fyi/settings/{typecode}"
+operation_id = "modifyFyiNotification"
+status = "api"
+target = "Notifications::set_enabled"
+
+[[web]]
+operation = "POST /v1/api/iserver/account"
+operation_id = "setActiveAccount"
+status = "api"
+target = "Accounts::switch"
+
+[[web]]
+operation = "POST /v1/api/iserver/account/allocation/group"
+operation_id = "createAllocationGroup"
+status = "api"
+target = "FaAllocation::create_group"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/allocation/group"
+operation_id = "getAllocationGroups"
+status = "api"
+target = "FaAllocation::groups"
+
+[[web]]
+operation = "PUT /v1/api/iserver/account/allocation/group"
+operation_id = "modifyAllocationGroup"
+status = "api"
+target = "FaAllocation::modify_group"
+
+[[web]]
+operation = "POST /v1/api/iserver/account/allocation/group/delete"
+operation_id = "deleteAllocationGroup"
+status = "api"
+target = "FaAllocation::delete_group"
+
+[[web]]
+operation = "POST /v1/api/iserver/account/allocation/group/single"
+operation_id = "getSingleAllocationGroup"
+status = "api"
+target = "FaAllocation::group"
+
+[[web]]
+operation = "POST /v1/api/iserver/account/allocation/presets"
+operation_id = "setAllocationPreset"
+status = "api"
+target = "FaAllocation::set_presets"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/allocation/presets"
+operation_id = "getAllocationPresets"
+status = "api"
+target = "FaAllocation::presets"
+
+[[web]]
+operation = "POST /v1/api/iserver/account/{accountId}/alert"
+operation_id = "createAlert"
+status = "api"
+target = "Alerts::save"
+
+[[web]]
+operation = "POST /v1/api/iserver/account/{accountId}/alert/activate"
+operation_id = "activateAlert"
+status = "api"
+target = "Alerts::activate"
+
+[[web]]
+operation = "POST /v1/api/iserver/account/{accountId}/order/{orderId}"
+operation_id = "modifyOpenOrder"
+status = "api"
+target = "Orders::modify"
+
+[[web]]
+operation = "DELETE /v1/api/iserver/account/{accountId}/order/{orderId}"
+operation_id = "cancelOpenOrder"
+status = "api"
+target = "Orders::cancel"
+
+[[web]]
+operation = "POST /v1/api/iserver/account/{accountId}/orders"
+operation_id = "submitNewOrder"
+status = "api"
+target = "Orders::place"
+note = "Orders::place_confirmed (hand-written) also answers the reply questions."
+
+[[web]]
+operation = "POST /v1/api/iserver/account/{accountId}/orders/whatif"
+operation_id = "previewMarginImpact"
+status = "api"
+target = "Orders::preview"
+
+[[web]]
+operation = "POST /v1/api/iserver/account/{modelCode}/orders"
+operation_id = "submitModelPortfolioOrder"
+status = "api"
+target = "FaModels::place_orders"
+note = "The same URL template as Orders::place, with a model code and the model order body."
+
+[[web]]
+operation = "POST /v1/api/iserver/auth/ssodh/init"
+operation_id = "initializeSession"
+status = "api"
+target = "Session::init"
+
+[[web]]
+operation = "POST /v1/api/iserver/auth/status"
+operation_id = "getBrokerageStatus"
+status = "api"
+target = "Session::status"
+
+[[web]]
+operation = "POST /v1/api/iserver/contract/rules"
+operation_id = "getContractRules"
+status = "api"
+target = "Contracts::rules"
+
+[[web]]
+operation = "POST /v1/api/iserver/dynaccount"
+operation_id = "setDynamicAccount"
+status = "api"
+target = "Accounts::set_dynamic"
+
+[[web]]
+operation = "POST /v1/api/iserver/marketdata/unsubscribe"
+operation_id = "closeMdStream"
+status = "api"
+target = "Market::unsubscribe"
+
+[[web]]
+operation = "POST /v1/api/iserver/notification"
+operation_id = "ackServerPrompt"
+status = "api"
+target = "Orders::answer_prompt"
+
+[[web]]
+operation = "POST /v1/api/iserver/questions/suppress"
+operation_id = "suppressOrderReplies"
+status = "api"
+target = "Orders::suppress_replies"
+
+[[web]]
+operation = "POST /v1/api/iserver/questions/suppress/reset"
+operation_id = "resetOrderSuppression"
+status = "api"
+target = "Orders::reset_suppressed_replies"
+
+[[web]]
+operation = "POST /v1/api/iserver/reply/{replyId}"
+operation_id = "confirmOrderReply"
+status = "api"
+target = "Orders::reply"
+
+[[web]]
+operation = "POST /v1/api/iserver/scanner/run"
+operation_id = "getScannerResults"
+status = "api"
+target = "Scanner::run"
+
+[[web]]
+operation = "POST /v1/api/iserver/secdef/search"
+operation_id = "getContractSymbolsFromBody"
+status = "deprecated"
+target = "Contracts::search_by_body"
+note = "The older form of the same search with a JSON body; use Contracts::search."
+
+[[web]]
+operation = "GET /v1/api/iserver/secdef/search"
+operation_id = "getContractSymbols"
+status = "api"
+target = "Contracts::search"
+
+[[web]]
+operation = "POST /v1/api/iserver/watchlist"
+operation_id = "postNewWatchlist"
+status = "api"
+target = "Watchlists::create"
+
+[[web]]
+operation = "GET /v1/api/iserver/watchlist"
+operation_id = "getSpecificWatchlist"
+status = "api"
+target = "Watchlists::get"
+
+[[web]]
+operation = "DELETE /v1/api/iserver/watchlist"
+operation_id = "deleteWatchlist"
+status = "api"
+target = "Watchlists::delete"
+
+[[web]]
+operation = "POST /v1/api/logout"
+operation_id = "logout"
+status = "api"
+target = "Session::logout"
+
+[[web]]
+operation = "POST /v1/api/oauth/access_token"
+operation_id = "reqAccessToken"
+status = "api"
+target = "Auth::access_token"
+note = "Hand-written: RSA-SHA256 signature with the verifier."
+handwritten = true
+
+[[web]]
+operation = "POST /v1/api/oauth/live_session_token"
+operation_id = "reqLiveSessionToken"
+status = "internal"
+note = "Auth::oauth1_init derives the live session token with Diffie-Hellman."
+
+[[web]]
+operation = "POST /v1/api/oauth/request_token"
+operation_id = "reqTempToken"
+status = "api"
+target = "Auth::request_token"
+note = "Hand-written: RSA-SHA256 signature with oauth_callback=oob."
+handwritten = true
+
+[[web]]
+operation = "POST /v1/api/pa/allocation"
+operation_id = "createAllocation"
+status = "api"
+target = "PortfolioAnalyst::allocation"
+
+[[web]]
+operation = "POST /v1/api/pa/allperiods"
+operation_id = "getPerformanceAllPeriods"
+status = "api"
+target = "PortfolioAnalyst::performance_all_periods"
+
+[[web]]
+operation = "POST /v1/api/pa/performance"
+operation_id = "getSinglePerformancePeriod"
+status = "api"
+target = "PortfolioAnalyst::performance"
+
+[[web]]
+operation = "POST /v1/api/pa/transactions"
+operation_id = "getTransactions"
+status = "api"
+target = "PortfolioAnalyst::transactions"
+
+[[web]]
+operation = "POST /v1/api/portfolio/{accountId}/positions/invalidate"
+operation_id = "invalidatePositionCache"
+status = "api"
+target = "Portfolio::invalidate_positions"
+
+[[web]]
+operation = "POST /v1/api/tickle"
+operation_id = "getSessionToken"
+status = "internal"
+note = "Session::keep_alive sends it once a minute; Client::stream sends it for the session id of the WebSocket."
+
+[[web]]
+operation = "PATCH /gw/api/v1/accounts/{accountId}/status"
+operation_id = "updateAccountsStatus"
+status = "api"
+target = "AccountManagement::update_status"
+
+[[web]]
+operation = "GET /gw/api/v1/accounts/{accountId}/status"
+operation_id = "getAccountsStatus"
+status = "api"
+target = "AccountManagement::status"
+
+[[web]]
+operation = "PATCH /gw/api/v1/requests/{requestId}/status"
+operation_id = "updateRequestsStatus"
+status = "api"
+target = "AccountManagement::update_request_status"
+
+[[web]]
+operation = "GET /gw/api/v1/requests/{requestId}/status"
+operation_id = "getRequestsStatus"
+status = "api"
+target = "AccountManagement::request_status"
+
+[[web]]
+operation = "GET /gw/api/v1/accounts/login-messages"
+operation_id = "listAccountsLoginMessages"
+status = "api"
+target = "AccountManagement::login_messages"
+
+[[web]]
+operation = "GET /gw/api/v1/accounts/status"
+operation_id = "listAccountsStatus"
+status = "api"
+target = "AccountManagement::statuses"
+
+[[web]]
+operation = "GET /gw/api/v1/accounts/{accountId}/details"
+operation_id = "getAccountsDetails"
+status = "api"
+target = "AccountManagement::details"
+
+[[web]]
+operation = "GET /gw/api/v1/accounts/{accountId}/kyc"
+operation_id = "getAccountsKyc"
+status = "api"
+target = "AccountManagement::kyc_url"
+
+[[web]]
+operation = "GET /gw/api/v1/accounts/{accountId}/login-messages"
+operation_id = "getAccountsLoginMessages"
+status = "api"
+target = "AccountManagement::account_login_messages"
+
+[[web]]
+operation = "GET /gw/api/v1/client-instructions/{clientInstructionId}"
+operation_id = "getClientInstructions"
+status = "api"
+target = "Banking::client_instruction"
+
+[[web]]
+operation = "GET /gw/api/v1/echo/https"
+operation_id = "listEchoHttps"
+status = "api"
+target = "Echo::https"
+
+[[web]]
+operation = "GET /gw/api/v1/enumerations/complex-asset-transfer"
+operation_id = "listEnumerationsComplexAssetTransfer"
+status = "api"
+target = "AccountManagement::complex_asset_transfer_brokers"
+
+[[web]]
+operation = "GET /gw/api/v1/enumerations/{enumerationType}"
+operation_id = "getEnumerations"
+status = "api"
+target = "AccountManagement::enumerations"
+
+[[web]]
+operation = "GET /gw/api/v1/forms"
+operation_id = "listForms"
+status = "api"
+target = "AccountManagement::forms"
+
+[[web]]
+operation = "GET /gw/api/v1/forms/required-forms"
+operation_id = "listFormsRequiredForms"
+status = "api"
+target = "AccountManagement::required_forms"
+
+[[web]]
+operation = "GET /gw/api/v1/instruction-sets/{instructionSetId}"
+operation_id = "getInstructionSets"
+status = "api"
+target = "Banking::instruction_set"
+
+[[web]]
+operation = "GET /gw/api/v1/instructions/{instructionId}"
+operation_id = "getInstructions"
+status = "api"
+target = "Banking::instruction"
+
+[[web]]
+operation = "GET /gw/api/v1/participating-banks"
+operation_id = "listParticipatingBanks"
+status = "api"
+target = "AccountManagement::participating_banks"
+
+[[web]]
+operation = "GET /gw/api/v1/requests"
+operation_id = "listRequests"
+status = "api"
+target = "AccountManagement::requests"
+
+[[web]]
+operation = "GET /gw/api/v1/restrictions/account"
+operation_id = "getAccountRestrictions"
+status = "api"
+target = "Compliance::account_restrictions"
+
+[[web]]
+operation = "GET /gw/api/v1/restrictions/ids"
+operation_id = "getMasterRestrictionIds"
+status = "api"
+target = "Compliance::restriction_ids"
+
+[[web]]
+operation = "GET /gw/api/v1/restrictions/list"
+operation_id = "getListDetails"
+status = "api"
+target = "Compliance::list_details"
+
+[[web]]
+operation = "GET /gw/api/v1/restrictions/lists/ids"
+operation_id = "getMasterListIds"
+status = "api"
+target = "Compliance::list_ids"
+
+[[web]]
+operation = "GET /gw/api/v1/restrictions/restriction"
+operation_id = "getRestrictionDetails"
+status = "api"
+target = "Compliance::restriction"
+
+[[web]]
+operation = "GET /gw/api/v1/restrictions/restriction-scope"
+operation_id = "getRestrictionScope"
+status = "api"
+target = "Compliance::restriction_scope"
+
+[[web]]
+operation = "GET /gw/api/v1/restrictions/user"
+operation_id = "getUserRestrictions"
+status = "api"
+target = "Compliance::user_restrictions"
+
+[[web]]
+operation = "GET /gw/api/v1/statements/available"
+operation_id = "listStatementsAvailable"
+status = "api"
+target = "Reports::available_statements"
+
+[[web]]
+operation = "GET /gw/api/v1/tax-documents/available"
+operation_id = "listTaxDocumentsAvailable"
+status = "api"
+target = "Reports::available_tax_documents"
+
+[[web]]
+operation = "GET /gw/api/v1/tax-vouchers/active-countries"
+operation_id = "getActiveCountryList"
+status = "api"
+target = "TaxVouchers::active_countries"
+
+[[web]]
+operation = "GET /gw/api/v1/tax-vouchers/dividends"
+operation_id = "fetchDividends_1"
+status = "api"
+target = "TaxVouchers::dividends"
+
+[[web]]
+operation = "GET /gw/api/v1/tax-vouchers/years"
+operation_id = "getYears"
+status = "api"
+target = "TaxVouchers::years"
+
+[[web]]
+operation = "GET /gw/api/v1/tax-vouchers/{requestId}/download"
+operation_id = "downloadFile"
+status = "api"
+target = "TaxVouchers::download"
+
+[[web]]
+operation = "GET /gw/api/v1/tax-vouchers/{requestId}/state"
+operation_id = "getCurrentState_1"
+status = "api"
+target = "TaxVouchers::state"
+
+[[web]]
+operation = "GET /gw/api/v1/trade-confirmations/available"
+operation_id = "listTradeConfirmationsAvailable"
+status = "api"
+target = "Reports::available_trade_confirmations"
+
+[[web]]
+operation = "GET /gw/api/v1/validations/usernames/{username}"
+operation_id = "getValidationsUsernames"
+status = "api"
+target = "AccountManagement::validate_username"
+
+[[web]]
+operation = "GET /v1/api/acesws/{accountId}/signatures-and-owners"
+operation_id = "getAccountOwners"
+status = "api"
+target = "Accounts::owners"
+
+[[web]]
+operation = "GET /v1/api/contract/trading-schedule"
+operation_id = "getTradingSchedule"
+status = "api"
+target = "Contracts::trading_schedule"
+
+[[web]]
+operation = "GET /v1/api/forecast/category/tree"
+operation_id = "getForecastCategories"
+status = "api"
+target = "EventContracts::categories"
+
+[[web]]
+operation = "GET /v1/api/forecast/contract/details"
+operation_id = "getForecastContract"
+status = "api"
+target = "EventContracts::details"
+
+[[web]]
+operation = "GET /v1/api/forecast/contract/market"
+operation_id = "getForecastMarkets"
+status = "api"
+target = "EventContracts::markets"
+
+[[web]]
+operation = "GET /v1/api/forecast/contract/rules"
+operation_id = "getForecastRules"
+status = "api"
+target = "EventContracts::rules"
+
+[[web]]
+operation = "GET /v1/api/forecast/contract/schedules"
+operation_id = "getForecastSchedule"
+status = "api"
+target = "EventContracts::schedules"
+
+[[web]]
+operation = "GET /v1/api/fyi/deliveryoptions"
+operation_id = "getFyiDelivery"
+status = "api"
+target = "Notifications::delivery_options"
+
+[[web]]
+operation = "GET /v1/api/fyi/disclaimer/{typecode}"
+operation_id = "getFyiDisclaimerss"
+status = "api"
+target = "Notifications::disclaimer"
+
+[[web]]
+operation = "PUT /v1/api/fyi/disclaimer/{typecode}"
+operation_id = "readFyiDisclaimer"
+status = "api"
+target = "Notifications::mark_disclaimer_read"
+
+[[web]]
+operation = "GET /v1/api/fyi/notifications"
+operation_id = "getAllFyis"
+status = "api"
+target = "Notifications::list"
+
+[[web]]
+operation = "GET /v1/api/fyi/settings"
+operation_id = "getFyiSettings"
+status = "api"
+target = "Notifications::settings"
+
+[[web]]
+operation = "GET /v1/api/fyi/unreadnumber"
+operation_id = "getUnreadFyis"
+status = "api"
+target = "Notifications::unread_count"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/alert/{alertId}"
+operation_id = "getAlertDetails"
+status = "api"
+target = "Alerts::get"
+aliases = ["GET /v1/api/iserver/account/alert/{id}"]
+
+[[web]]
+operation = "GET /v1/api/iserver/account/allocation/accounts"
+operation_id = "getAllocatableSubaccounts"
+status = "api"
+target = "FaAllocation::accounts"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/allocation/models"
+operation_id = "getAllocationModels"
+status = "api"
+target = "FaModels::allocation_models"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/mta"
+operation_id = "getMtaDetails"
+status = "api"
+target = "Alerts::mobile_alert"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/order/status/{orderId}"
+operation_id = "getOrderStatus"
+status = "api"
+target = "Orders::status"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/orders"
+operation_id = "getOpenOrders"
+status = "api"
+target = "Orders::list"
+extra_query = [{ name = "accountId", doc = "Orders of this account only." }]
+
+[[web]]
+operation = "GET /v1/api/iserver/account/pnl/partitioned"
+operation_id = "getPnl"
+status = "api"
+target = "Accounts::pnl"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/search/{searchPattern}"
+operation_id = "getDynamicAccounts"
+status = "api"
+target = "Accounts::search_dynamic"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/trades"
+operation_id = "getTradeHistory"
+status = "api"
+target = "Orders::trades"
+extra_query = [{ name = "accountId", doc = "Trades of this account only." }]
+
+[[web]]
+operation = "GET /v1/api/iserver/account/{accountId}/alerts"
+operation_id = "getAllAlerts"
+status = "api"
+target = "Alerts::list"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/{accountId}/summary"
+operation_id = "getAccountSummary"
+status = "api"
+target = "Accounts::summary"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/{accountId}/summary/available_funds"
+operation_id = "getFundSummary"
+status = "api"
+target = "Accounts::available_funds"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/{accountId}/summary/balances"
+operation_id = "getBalanceSummary"
+status = "api"
+target = "Accounts::balances"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/{accountId}/summary/margins"
+operation_id = "getMarginSummary"
+status = "api"
+target = "Accounts::margins"
+
+[[web]]
+operation = "GET /v1/api/iserver/account/{accountId}/summary/market_value"
+operation_id = "getAccountMarketSummary"
+status = "api"
+target = "Accounts::market_value"
+
+[[web]]
+operation = "GET /v1/api/iserver/accounts"
+operation_id = "getBrokerageAccounts"
+status = "api"
+target = "Accounts::list"
+
+[[web]]
+operation = "GET /v1/api/iserver/contract/{conid}/algos"
+operation_id = "getAlgosByInstrument"
+status = "api"
+target = "Contracts::algos"
+
+[[web]]
+operation = "GET /v1/api/iserver/contract/{conid}/info"
+operation_id = "getInstrumentInfo"
+status = "api"
+target = "Contracts::details"
+
+[[web]]
+operation = "GET /v1/api/iserver/contract/{conid}/info-and-rules"
+operation_id = "getInfoAndRules"
+status = "api"
+target = "Contracts::details_and_rules"
+extra_query = [
+  { name = "isBuy", type = "boolean", doc = "Rules for a buy (true) or sell (false) order." },
+]
+
+[[web]]
+operation = "GET /v1/api/iserver/currency/pairs"
+operation_id = "getCurrencyPairs"
+status = "api"
+target = "Contracts::currency_pairs"
+
+[[web]]
+operation = "GET /v1/api/iserver/exchangerate"
+operation_id = "getExchangeRates"
+status = "api"
+target = "Contracts::exchange_rate"
+
+[[web]]
+operation = "GET /v1/api/iserver/marketdata/history"
+operation_id = "getMdHistory"
+status = "api"
+target = "Market::history"
+
+[[web]]
+operation = "GET /v1/api/iserver/marketdata/snapshot"
+operation_id = "getMdSnapshot"
+status = "api"
+target = "Market::snapshot"
+
+[[web]]
+operation = "GET /v1/api/iserver/marketdata/unsubscribeall"
+operation_id = "closeAllMdStreams"
+status = "api"
+target = "Market::unsubscribe_all"
+
+[[web]]
+operation = "GET /v1/api/iserver/scanner/params"
+operation_id = "getScannerParameters"
+status = "api"
+target = "Scanner::params"
+
+[[web]]
+operation = "GET /v1/api/iserver/secdef/bond-filters"
+operation_id = "getBondFilters"
+status = "api"
+target = "Contracts::bond_filters"
+
+[[web]]
+operation = "GET /v1/api/iserver/secdef/info"
+operation_id = "getContractInfo"
+status = "api"
+target = "Contracts::derivatives"
+
+[[web]]
+operation = "GET /v1/api/iserver/secdef/strikes"
+operation_id = "getContractStrikes"
+status = "api"
+target = "Contracts::strikes"
+
+[[web]]
+operation = "GET /v1/api/iserver/watchlists"
+operation_id = "getAllWatchlists"
+status = "api"
+target = "Watchlists::list"
+
+[[web]]
+operation = "GET /v1/api/portfolio/accounts"
+operation_id = "getAllAccounts"
+status = "api"
+target = "Portfolio::accounts"
+
+[[web]]
+operation = "GET /v1/api/portfolio/positions/{conid}"
+operation_id = "getAllAccountsForConid"
+status = "api"
+target = "Portfolio::position_all_accounts"
+
+[[web]]
+operation = "GET /v1/api/portfolio/subaccounts"
+operation_id = "getAllSubaccounts"
+status = "api"
+target = "Portfolio::subaccounts"
+
+[[web]]
+operation = "GET /v1/api/portfolio/subaccounts2"
+operation_id = "getManySubaccounts"
+status = "api"
+target = "Portfolio::subaccounts_page"
+
+[[web]]
+operation = "GET /v1/api/portfolio/{accountId}/allocation"
+operation_id = "getAssetAllocation"
+status = "api"
+target = "Portfolio::allocation"
+
+[[web]]
+operation = "GET /v1/api/portfolio/{accountId}/combo/positions"
+operation_id = "getComboPositions"
+status = "api"
+target = "Portfolio::combo_positions"
+
+[[web]]
+operation = "GET /v1/api/portfolio/{accountId}/ledger"
+operation_id = "getPortfolioLedger"
+status = "api"
+target = "Portfolio::ledger"
+
+[[web]]
+operation = "GET /v1/api/portfolio/{accountId}/meta"
+operation_id = "getPortfolioMetadata"
+status = "api"
+target = "Portfolio::account"
+
+[[web]]
+operation = "GET /v1/api/portfolio/{accountId}/position/{conid}"
+operation_id = "getPositionByConid"
+status = "api"
+target = "Portfolio::position"
+
+[[web]]
+operation = "GET /v1/api/portfolio/{accountId}/positions/{pageId}"
+operation_id = "getPaginatedPositions"
+status = "api"
+target = "Portfolio::positions"
+
+[[web]]
+operation = "GET /v1/api/portfolio/{accountId}/summary"
+operation_id = "getPortfolioSummary"
+status = "api"
+target = "Portfolio::summary"
+
+[[web]]
+operation = "GET /v1/api/portfolio2/{accountId}/positions"
+operation_id = "getUncachedPositions"
+status = "api"
+target = "Portfolio::positions_uncached"
+extra_query = [{ name = "sort", doc = "Field to sort the positions by." }]
+
+[[web]]
+operation = "GET /v1/api/sso/validate"
+operation_id = "getSessionValidation"
+status = "api"
+target = "Session::validate"
+
+[[web]]
+operation = "GET /v1/api/trsrv/all-conids"
+operation_id = "getConidsByExchange"
+status = "api"
+target = "Contracts::stocks_by_exchange"
+
+[[web]]
+operation = "GET /v1/api/trsrv/futures"
+operation_id = "getFutureBySymbol"
+status = "api"
+target = "Contracts::futures"
+
+[[web]]
+operation = "GET /v1/api/trsrv/secdef"
+operation_id = "getInstrumentDefinition"
+status = "api"
+target = "Contracts::definitions"
+
+[[web]]
+operation = "GET /v1/api/trsrv/secdef/schedule"
+operation_id = "getTradingSchedule"
+status = "api"
+target = "Contracts::trading_schedule_by_symbol"
+
+[[web]]
+operation = "GET /v1/api/trsrv/stocks"
+operation_id = "getStockBySymbol"
+status = "api"
+target = "Contracts::stocks"
+
+[[web]]
+operation = "GET /v1/api/ws"
+operation_id = "openWebsocket"
+status = "internal"
+note = "Client::stream opens the WebSocket (WsClient)."
+
+[[web]]
+operation = "PUT /v1/api/fyi/deliveryoptions/email"
+operation_id = "modifyFyiEmails"
+status = "api"
+target = "Notifications::set_email_delivery"
+
+[[web]]
+operation = "PUT /v1/api/fyi/notifications/{notificationId}"
+operation_id = "readFyiNotification"
+status = "api"
+target = "Notifications::mark_read"
+
+[[web]]
+operation = "DELETE /v1/api/fyi/deliveryoptions/{deviceId}"
+operation_id = "deleteFyiDevice"
+status = "api"
+target = "Notifications::delete_device"
+
+[[web]]
+operation = "DELETE /v1/api/iserver/account/{accountId}/alert/{alertId}"
+operation_id = "deleteAlert"
+status = "api"
+target = "Alerts::delete"
+
+[[web]]
+operation = "GET /v1/api/fyi/notifications/more"
+status = "deprecated"
+target = "Notifications::list_more"
+note = "The older paging form (Client Portal spec only); use Notifications::list with id."
+
+[[web]]
+operation = "POST /v1/api/trsrv/secdef"
+status = "deprecated"
+target = "Contracts::definitions_by_body"
+note = "The older form with a JSON body (Client Portal spec only); use Contracts::definitions."
+
+[[web]]
+operation = "POST /v1/api/ws"
+status = "internal"
+note = "Client::stream opens the WebSocket (WsClient); the Client Portal spec lists the upgrade as POST."
+
+[[web]]
+operation = "POST /v1/api/ccp/auth/init"
+status = "api"
+target = "Ccp::start_session"
+note = "CCP beta, only in the Client Portal spec (doc.json); not in the 2.41.0 reference. Not verified against a live CCP session."
+
+[[web]]
+operation = "GET /v1/api/hmds/history"
+status = "deprecated"
+target = "Market::history_beta"
+note = "Beta, Client Portal spec only; use Market::history."
+extra_query = [
+  { name = "startTime", doc = "End of the bars, yyyyMMdd-HH:mm:ss." },
+  { name = "direction", doc = "-1 for bars before startTime, 1 for after." },
+  { name = "barType", doc = "Last, Bid, Ask, Midpoint, ..." },
+]
+
+[[web]]
+operation = "POST /v1/api/ccp/auth/response"
+status = "api"
+target = "Ccp::complete_session"
+note = "CCP beta, only in the Client Portal spec (doc.json); not in the 2.41.0 reference. Not verified against a live CCP session."
+
+[[web]]
+operation = "GET /v1/api/ccp/status"
+status = "api"
+target = "Ccp::status"
+note = "CCP beta, only in the Client Portal spec (doc.json); not in the 2.41.0 reference. Not verified against a live CCP session."
+
+[[web]]
+operation = "GET /v1/api/ccp/account"
+status = "api"
+target = "Ccp::accounts"
+note = "CCP beta, only in the Client Portal spec (doc.json); not in the 2.41.0 reference. Not verified against a live CCP session."
+
+[[web]]
+operation = "GET /v1/api/ccp/positions"
+status = "api"
+target = "Ccp::positions"
+note = "CCP beta, only in the Client Portal spec (doc.json); not in the 2.41.0 reference. Not verified against a live CCP session."
+
+[[web]]
+operation = "GET /v1/api/ccp/orders"
+status = "api"
+target = "Ccp::orders"
+note = "CCP beta, only in the Client Portal spec (doc.json); not in the 2.41.0 reference. Not verified against a live CCP session."
+
+[[web]]
+operation = "POST /v1/api/ccp/order"
+status = "api"
+target = "Ccp::place"
+note = "CCP beta, only in the Client Portal spec (doc.json); not in the 2.41.0 reference. Not verified against a live CCP session."
+
+[[web]]
+operation = "DELETE /v1/api/ccp/order"
+status = "api"
+target = "Ccp::cancel"
+note = "CCP beta, only in the Client Portal spec (doc.json); not in the 2.41.0 reference. Not verified against a live CCP session."
+
+[[web]]
+operation = "PUT /v1/api/ccp/order"
+status = "api"
+target = "Ccp::modify"
+note = "CCP beta, only in the Client Portal spec (doc.json); not in the 2.41.0 reference. Not verified against a live CCP session."
+
+[[web]]
+operation = "GET /v1/api/ccp/trades"
+status = "api"
+target = "Ccp::trades"
+note = "CCP beta, only in the Client Portal spec (doc.json); not in the 2.41.0 reference. Not verified against a live CCP session."
+
+[[web]]
+operation = "POST /v1/api/hmds/scanner"
+status = "deprecated"
+target = "Scanner::run_hmds"
+note = "Beta, Client Portal spec only; use Scanner::run."
+
+[[web]]
+operation = "GET /v1/api/md/snapshot"
+status = "deprecated"
+target = "Market::snapshot_beta"
+note = "Beta, Client Portal spec only; use Market::snapshot."
+
+[[web]]
+operation = "POST /v1/api/pa/summary"
+status = "deprecated"
+target = "PortfolioAnalyst::summary"
+note = "IBKR deprecated it (Client Portal spec only); use PortfolioAnalyst::performance."
+
+[[web]]
+operation = "POST /v1/api/portfolio/allocation"
+status = "api"
+target = "Portfolio::allocation_all"
+note = "Only in the Client Portal spec (doc.json); not in the 2.41.0 reference. The consolidated form of Portfolio::allocation; kept because no replacement exists."
+
+[[web]]
+operation = "POST /v1/api/iserver/reauthenticate"
+status = "deprecated"
+target = "Session::reauthenticate"
+note = "IBKR deprecated it and removed it from the 2.41.0 reference; use Session::init."
+
+[[web]]
+operation = "POST /v1/api/iserver/account/{accountId}/order"
+status = "deprecated"
+target = "Orders::place_one"
+note = "IBKR deprecated it (Client Portal spec only); use Orders::place with one order."
+
+[[web]]
+operation = "POST /v1/api/iserver/account/orders/{faGroup}"
+status = "deprecated"
+target = "Orders::place_for_group"
+note = "Client Portal spec only; in 2.41.0 an advisor passes the group name as the account of Orders::place."
+
+[[web]]
+operation = "POST /v1/api/iserver/account/{accountId}/order/whatif"
+status = "deprecated"
+target = "Orders::preview_one"
+note = "IBKR deprecated it (Client Portal spec only); use Orders::preview with one order."
+
+[[web]]
+operation = "GET /v1/api/iserver/marketdata/{conid}/unsubscribe"
+status = "deprecated"
+target = "Market::unsubscribe_conid"
+note = "The older GET form (Client Portal spec only); use Market::unsubscribe."
+
+[[web]]
+operation = "GET /v1/api/md/regsnapshot"
+status = "api"
+target = "Market::regulatory_snapshot"
+note = "In neither spec; IBKR documents it in its Web API guide (a regulatory snapshot costs USD 0.01). Hand-written."
+handwritten = true
+
+[[web]]
+operation = "GET /v1/api/hmds/scanner/params"
+status = "deprecated"
+target = "Scanner::hmds_params"
+note = "In neither spec; the parameters of the HMDS scanner. Use Scanner::params. Hand-written."
+handwritten = true
+
+[[web]]
+operation = "POST /v1/api/hmds/scanner/run"
+status = "unsupported"
+note = "In neither spec; the same HMDS scanner as POST /v1/api/hmds/scanner (Scanner::run_hmds) under a path that IBKR no longer documents. WebClient::hmds_scanner_run keeps it until the bindings move."
+
+
+# WebSocket topics of IBKR's Websocket reference
+# (https://www.interactivebrokers.com/docs/web-api/ws/introduction). Each row
+# names the Rust frame builder in `ibkit_web::ws::topics` (`rust`) and the
+# method of the binding stream (`target = "WebStream::method"`: Python
+# `WebStream` and `AsyncWebStream`, TypeScript `WebStream`, camelCase).
+# Unsolicited topics and `system` arrive as messages: the target is the
+# message field that carries the topic.
+[[web_ws]]
+topic = "smd"
+status = "api"
+rust = "market_data"
+target = "WebStream::subscribe_market_data"
+note = "Live market data; IBKR ends it after 10 minutes, so the stream sends it again every 10 minutes."
+
+[[web_ws]]
+topic = "umd"
+status = "api"
+rust = "market_data_unsubscribe"
+target = "WebStream::unsubscribe_market_data"
+
+[[web_ws]]
+topic = "smh"
+status = "api"
+rust = "market_history"
+target = "WebStream::subscribe_market_history"
+note = "Historical bars as a stream."
+
+[[web_ws]]
+topic = "umh"
+status = "api"
+rust = "market_history_unsubscribe"
+target = "WebStream::unsubscribe_market_history"
+
+[[web_ws]]
+topic = "sbd"
+status = "api"
+rust = "book_trader"
+target = "WebStream::subscribe_book_trader"
+note = "The price ladder (BookTrader)."
+
+[[web_ws]]
+topic = "ubd"
+status = "api"
+rust = "book_trader_unsubscribe"
+target = "WebStream::unsubscribe_book_trader"
+
+[[web_ws]]
+topic = "sor"
+status = "api"
+rust = "orders"
+target = "WebStream::subscribe_orders"
+note = "Order updates; `filters` takes order statuses."
+
+[[web_ws]]
+topic = "uor"
+status = "api"
+rust = "orders_unsubscribe"
+target = "WebStream::unsubscribe_orders"
+
+[[web_ws]]
+topic = "str"
+status = "api"
+rust = "trades"
+target = "WebStream::subscribe_trades"
+note = "Executions."
+
+[[web_ws]]
+topic = "utr"
+status = "api"
+rust = "trades_unsubscribe"
+target = "WebStream::unsubscribe_trades"
+
+[[web_ws]]
+topic = "spl"
+status = "api"
+rust = "pnl"
+target = "WebStream::subscribe_pnl"
+note = "Profit and loss."
+
+[[web_ws]]
+topic = "upl"
+status = "api"
+rust = "pnl_unsubscribe"
+target = "WebStream::unsubscribe_pnl"
+
+[[web_ws]]
+topic = "ssd"
+status = "api"
+rust = "account_summary"
+target = "WebStream::subscribe_account_summary"
+
+[[web_ws]]
+topic = "usd"
+status = "api"
+rust = "account_summary_unsubscribe"
+target = "WebStream::unsubscribe_account_summary"
+
+[[web_ws]]
+topic = "sld"
+status = "api"
+rust = "account_ledger"
+target = "WebStream::subscribe_account_ledger"
+
+[[web_ws]]
+topic = "uld"
+status = "api"
+rust = "account_ledger_unsubscribe"
+target = "WebStream::unsubscribe_account_ledger"
+
+[[web_ws]]
+topic = "shs+exercise"
+status = "api"
+rust = "exercise_options"
+target = "WebStream::exercise_options"
+note = "Option exercise: ask for the exercise options of a position."
+
+[[web_ws]]
+topic = "inp+exercise"
+status = "api"
+rust = "exercise_options_input"
+target = "WebStream::submit_exercise"
+note = "Option exercise: send the exercise decision."
+
+[[web_ws]]
+topic = "tic"
+status = "internal"
+rust = "heartbeat"
+note = "The stream sends the heartbeat itself (every 30 s by default)."
+
+[[web_ws]]
+topic = "system"
+status = "api"
+target = "WebMessage::topic"
+note = "Arrives as a message with this topic: connection messages; the stream waits for the first one before it sends."
+
+[[web_ws]]
+topic = "act"
+status = "api"
+target = "WebMessage::topic"
+note = "Arrives as a message with this topic: account properties (unsolicited)."
+
+[[web_ws]]
+topic = "sts"
+status = "api"
+target = "WebMessage::topic"
+note = "Arrives as a message with this topic: brokerage session status (unsolicited)."
+
+[[web_ws]]
+topic = "blt"
+status = "api"
+target = "WebMessage::topic"
+note = "Arrives as a message with this topic: bulletins (unsolicited)."
+
+[[web_ws]]
+topic = "ntf"
+status = "api"
+target = "WebMessage::topic"
+note = "Arrives as a message with this topic: notifications (unsolicited)."

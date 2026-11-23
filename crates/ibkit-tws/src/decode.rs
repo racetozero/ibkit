@@ -1986,7 +1986,7 @@ impl<'a> Decoder<'a> {
             let r = &mut self.r;
             o.min_trade_qty = r.int_max()?;
             o.min_compete_size = r.int_max()?;
-            o.compete_against_best_offset = r.f64_max()?;
+            o.compete_against_best_offset = CompeteOffset::from_tws(r.f64_max()?);
             o.mid_offset_at_whole = r.f64_max()?;
             o.mid_offset_at_half = r.f64_max()?;
         }

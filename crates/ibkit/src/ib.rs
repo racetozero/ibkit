@@ -22,7 +22,7 @@ pub enum Error {
     #[error(transparent)]
     Request(#[from] RequestError),
     #[error(
-        "{what} got no answer within {timeout:?}; raise IbOptions::request_timeout or check the TWS log"
+        "{what} got no answer within {timeout:?}; set a longer request timeout when you connect, or check the TWS log"
     )]
     Timeout {
         what: &'static str,
@@ -34,16 +34,60 @@ pub enum Error {
     Invalid(String),
     #[error("startup synchronization failed: {0:?}")]
     Sync(Vec<String>),
+    #[error(
+        "IB has no contract that matches {0}; check the symbol, security type, exchange and currency, or find the contract with a contract search"
+    )]
+    ContractNotFound(String),
+    #[error(
+        "{contract} matches {} contracts; set more fields (exchange, currency, expiry, strike, right) or pick one of the candidates",
+        candidates.len()
+    )]
+    AmbiguousContract {
+        contract: String,
+        candidates: Vec<Contract>,
+    },
+    #[error("order {order_id} was rejected with error {code}: {message}")]
+    OrderRejected {
+        order_id: i32,
+        code: i32,
+        message: String,
+    },
+    /// TWS has no market data for a stock or forex CFD and names the
+    /// underlying that has it (TWS's `rerouteMktDataReq` and
+    /// `rerouteMktDepthReq`).
+    #[error(
+        "TWS has no {what} for {contract} (IB has none for stock and forex CFDs) and points to the underlying: conId {con_id} at {exchange}; request the data for the contract with that conId and exchange"
+    )]
+    MarketDataRerouted {
+        what: &'static str,
+        contract: String,
+        con_id: i32,
+        exchange: String,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
+    /// The TWS error code, for errors that TWS reported.
+    pub fn code(&self) -> Option<i32> {
+        match self {
+            Self::Request(e) => Some(e.code),
+            Self::OrderRejected { code, .. } => Some(*code),
+            Self::ContractNotFound(_) => Some(200),
+            _ => None,
+        }
+    }
+
     pub fn kind(&self) -> ibkit_tws::ErrorKind {
         use ibkit_tws::ErrorKind;
         match self {
             Self::Tws(error) => error.kind(),
-            Self::Request(_) => ErrorKind::Request,
+            Self::Request(_)
+            | Self::ContractNotFound(_)
+            | Self::AmbiguousContract { .. }
+            | Self::OrderRejected { .. }
+            | Self::MarketDataRerouted { .. } => ErrorKind::Request,
             Self::Timeout { .. } => ErrorKind::Timeout,
             Self::Disconnected(_) | Self::Sync(_) => ErrorKind::Connection,
             Self::Invalid(_) => ErrorKind::InvalidArgument,
@@ -93,6 +137,9 @@ pub struct IbOptions {
     pub raise_request_errors: bool,
     /// Time limit for each request; `None` waits forever (ib_async `RequestTimeout`).
     pub request_timeout: Option<Duration>,
+    /// End a request with error 321 ("Error validating request"). ib_async
+    /// treats 321 as a warning, so such a request waits for its time limit.
+    pub validation_errors_end_requests: bool,
     /// Broadcast every decoded message as [`Event::Message`].
     pub emit_messages: bool,
     pub defaults: Defaults,
@@ -111,6 +158,7 @@ impl Default for IbOptions {
             max_synced_sub_accounts: 50,
             raise_request_errors: false,
             request_timeout: None,
+            validation_errors_end_requests: false,
             emit_messages: false,
             defaults: Defaults::default(),
             event_capacity: 65536,
@@ -204,11 +252,12 @@ impl IB {
     pub async fn connect_with(opts: IbOptions) -> Result<IB> {
         let (client, rx) = Client::connect(opts.connect.clone()).await?;
         let (events, _) = broadcast::channel(opts.event_capacity.max(16));
-        let state = State::new(
+        let mut state = State::new(
             opts.connect.client_id,
             opts.defaults,
             opts.raise_request_errors,
         );
+        state.validation_errors_end_requests = opts.validation_errors_end_requests;
         let ib = IB {
             inner: Arc::new(Inner {
                 client,
@@ -327,6 +376,10 @@ impl IB {
         Ok(())
     }
 
+    pub(crate) fn options(&self) -> &IbOptions {
+        &self.inner.opts
+    }
+
     /// The low-level client, for requests without a high-level wrapper.
     pub fn client(&self) -> &Client {
         &self.inner.client
@@ -411,11 +464,35 @@ impl IB {
         self.inner.client.connection_stats()
     }
 
-    fn state(&self) -> parking_lot::MutexGuard<'_, State> {
+    pub(crate) fn state(&self) -> parking_lot::MutexGuard<'_, State> {
         self.inner.state.lock()
     }
 
-    async fn request(
+    /// Every message that TWS sends for `req_id` from now on, until
+    /// [`IB::unroute`] or the connection closes.
+    pub(crate) fn route(&self, req_id: i32) -> mpsc::UnboundedReceiver<Incoming> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.state().routes.insert(req_id, tx);
+        rx
+    }
+
+    /// A copy of every message that `wants` accepts from now on, until the
+    /// receiver is dropped or the connection closes.
+    pub(crate) fn tap(&self, wants: fn(&Incoming) -> bool) -> mpsc::UnboundedReceiver<Incoming> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.state().taps.push(Tap { wants, tx });
+        rx
+    }
+
+    pub(crate) fn unroute(&self, req_id: i32) {
+        self.state().routes.remove(&req_id);
+    }
+
+    pub(crate) fn request_timeout(&self) -> Option<Duration> {
+        self.inner.opts.request_timeout
+    }
+
+    pub(crate) async fn request(
         &self,
         what: &'static str,
         key: ReqKey,
@@ -658,6 +735,7 @@ impl IB {
                     ..Default::default()
                 }],
                 advanced_error: String::new(),
+                order_state: None,
             }));
             s.add_trade(key, trade.clone());
             drop(s);
@@ -672,11 +750,24 @@ impl IB {
         order: &Order,
         manual_cancel_order_time: &str,
     ) -> Result<Option<TradeHandle>> {
+        self.cancel_order_with(
+            order,
+            &OrderCancel {
+                manual_order_cancel_time: manual_cancel_order_time.into(),
+                ..OrderCancel::default()
+            },
+        )
+    }
+
+    /// [`IB::cancel_order`] with every field of TWS's `OrderCancel`.
+    pub(crate) fn cancel_order_with(
+        &self,
+        order: &Order,
+        cancel: &OrderCancel,
+    ) -> Result<Option<TradeHandle>> {
         // Hold the state lock while sending (see `place_order`).
         let s = self.state();
-        self.inner
-            .client
-            .cancel_order_simple(order.order_id, manual_cancel_order_time)?;
+        self.inner.client.cancel_order(order.order_id, cancel)?;
         let key = order_key(order.client_id, order.order_id, order.perm_id);
         let Some(trade) = s.trades.get(&key).cloned() else {
             tracing::error!(order_id = order.order_id, "cancelOrder: unknown orderId");
@@ -878,11 +969,20 @@ impl IB {
 
     /// Start live P&L updates for an account; returns the live object.
     pub fn req_pnl(&self, account: &str, model_code: &str) -> Result<PnLHandle> {
+        self.subscribe_pnl(account, model_code).map(|(_, h)| h)
+    }
+
+    /// [`IB::req_pnl`] with the request id.
+    pub(crate) fn subscribe_pnl(
+        &self,
+        account: &str,
+        model_code: &str,
+    ) -> Result<(i32, PnLHandle)> {
         let key = (account.to_string(), model_code.to_string());
         let mut s = self.state();
         if s.pnl_keys.contains_key(&key) {
             return Err(Error::Invalid(format!(
-                "P&L for account {account:?} and model {model_code:?} is already subscribed; call cancel_pnl first"
+                "P&L for account {account:?} and model {model_code:?} is already subscribed; cancel that P&L subscription first, or read the one that is open"
             )));
         }
         let req_id = self.inner.client.next_req_id();
@@ -891,7 +991,7 @@ impl IB {
         s.pnls.insert(req_id, h.clone());
         drop(s);
         self.inner.client.req_pnl(req_id, account, model_code)?;
-        Ok(h)
+        Ok((req_id, h))
     }
 
     pub fn cancel_pnl(&self, account: &str, model_code: &str) -> Result<()> {
@@ -917,11 +1017,22 @@ impl IB {
         model_code: &str,
         con_id: i32,
     ) -> Result<PnLSingleHandle> {
+        self.subscribe_pnl_single(account, model_code, con_id)
+            .map(|(_, h)| h)
+    }
+
+    /// [`IB::req_pnl_single`] with the request id.
+    pub(crate) fn subscribe_pnl_single(
+        &self,
+        account: &str,
+        model_code: &str,
+        con_id: i32,
+    ) -> Result<(i32, PnLSingleHandle)> {
         let key = (account.to_string(), model_code.to_string(), con_id);
         let mut s = self.state();
         if s.pnl_single_keys.contains_key(&key) {
             return Err(Error::Invalid(format!(
-                "P&L for conId {con_id} is already subscribed; call cancel_pnl_single first"
+                "P&L for conId {con_id} is already subscribed; cancel that position P&L subscription first, or read the one that is open"
             )));
         }
         let req_id = self.inner.client.next_req_id();
@@ -932,7 +1043,7 @@ impl IB {
         self.inner
             .client
             .req_pnl_single(req_id, account, model_code, con_id)?;
-        Ok(h)
+        Ok((req_id, h))
     }
 
     pub fn cancel_pnl_single(&self, account: &str, model_code: &str, con_id: i32) -> Result<()> {
@@ -1118,6 +1229,65 @@ impl IB {
                 Ok(false)
             }
         }
+    }
+
+    /// A one-time snapshot of `contract`'s market data. Unlike
+    /// `req_tickers`, an error or timeout fails the call.
+    pub(crate) async fn quote_snapshot(
+        &self,
+        contract: &Contract,
+        regulatory_snapshot: bool,
+        options: &[TagValue],
+    ) -> Result<TickerHandle> {
+        let req_id = self.inner.client.next_req_id();
+        let ticker = self.state().ticker_for(req_id, contract);
+        let items = self
+            .request("quote", ReqKey::Id(req_id), Some(contract), |c| {
+                c.req_mkt_data(req_id, contract, "", true, regulatory_snapshot, options)
+            })
+            .await?;
+        if let Some((con_id, exchange)) = reply!(items, Incoming::RerouteMktDataReq { con_id, exchange, .. } => (con_id, exchange))
+        {
+            return Err(Error::MarketDataRerouted {
+                what: "market data",
+                contract: crate::client::describe(contract),
+                con_id,
+                exchange,
+            });
+        }
+        Ok(ticker)
+    }
+
+    /// Start streaming market data and return the request id with the
+    /// ticker. Fails when `contract` already streams.
+    pub(crate) fn subscribe_quotes(
+        &self,
+        contract: &Contract,
+        generic_ticks: &str,
+        options: &[TagValue],
+    ) -> Result<(i32, TickerHandle)> {
+        let req_id = self.inner.client.next_req_id();
+        let ticker = {
+            let mut s = self.state();
+            if s.ticker_req_ids
+                .contains_key(&("mktData".to_string(), contract.key()))
+            {
+                return Err(Error::Invalid(format!(
+                    "a quote stream for {} is already open; read that stream, or drop it first",
+                    crate::client::describe(contract)
+                )));
+            }
+            s.start_ticker(req_id, contract, "mktData")
+        };
+        if let Err(e) =
+            self.inner
+                .client
+                .req_mkt_data(req_id, contract, generic_ticks, false, false, options)
+        {
+            self.state().end_ticker(contract, "mktData");
+            return Err(e.into());
+        }
+        Ok((req_id, ticker))
     }
 
     /// Snapshot market data for several contracts (ib_async `reqTickers`).
@@ -1970,7 +2140,7 @@ async fn dispatcher(inner: std::sync::Weak<Inner>, mut rx: EventReceiver) {
                         )
                     })
                 }
-                Subscriber::Scan(_) => Ok(()),
+                Subscriber::Scan(_) | Subscriber::DisplayGroup(_) => Ok(()),
             };
             if let Err(e) = r {
                 tracing::error!(error = %e, "resubscription after error 10225 failed");

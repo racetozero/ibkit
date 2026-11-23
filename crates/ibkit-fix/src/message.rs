@@ -1,6 +1,7 @@
 //! FIX message encoding and zero-copy parsing.
 
 use crate::tags;
+use serde::{Deserialize, Serialize};
 
 pub const SOH: u8 = 0x01;
 
@@ -128,7 +129,8 @@ pub fn checksum(bytes: &[u8]) -> u32 {
 
 /// An owned message: type plus ordered fields (header fields other than 8,
 /// 9 and 35 included, if set).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Message {
     pub msg_type: String,
     pub fields: Vec<(u32, String)>,

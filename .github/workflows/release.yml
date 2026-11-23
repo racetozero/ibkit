@@ -3,6 +3,23 @@
 # Copyright 2022-2024, axodotdev
 # SPDX-License-Identifier: MIT
 #
+# ibkit overrides: the default token permission is read-only;
+# build-local-artifacts updates the stable toolchain (runner images can ship
+# an older stable than the workspace rust-version); the crates, the Python
+# and Node SDKs, the Gateway image and the chart are built and published by
+# the jobs after `host`; `announce` waits for every registry; the Homebrew
+# formula is published after `announce` with a tap deploy key. `dist
+# generate` removes these overrides. Reapply them after a dist upgrade.
+#
+# Release with `just release <version>` (scripts/release.sh). Every publish
+# job skips what a registry already has, so a failed release can run again.
+#
+# Secrets: CARGO_REGISTRY_TOKEN (crates.io), NPM_TOKEN (npm) and
+# HOMEBREW_TAP_DEPLOY_KEY (a write deploy key on racetozero/homebrew-tap).
+# PyPI uses trusted publishing: the project `ibkit-sdk`, this workflow
+# (release.yml) and the environment `pypi`. The image and the chart go to
+# this repository's GitHub Container Registry with GITHUB_TOKEN.
+#
 # CI that:
 #
 # * checks for a Git Tag that looks like a release
@@ -15,7 +32,7 @@
 
 name: Release
 permissions:
-  "contents": "write"
+  'contents': 'read'
 
 # This task will run whenever you push a git tag that looks like a version
 # like "1.0.0", "v0.1.0-prerelease.1", "my-app/0.1.0", "releases/v1.0.0", etc.
@@ -44,10 +61,13 @@ on:
     tags:
       - '**[0-9]+.[0-9]+.[0-9]+*'
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   # Run 'dist plan' (or host) to determine what tasks we need to do
   plan:
-    runs-on: "ubuntu-22.04"
+    runs-on: 'ubuntu-22.04'
     outputs:
       val: ${{ steps.plan.outputs.manifest }}
       tag: ${{ !github.event.pull_request && github.ref_name || '' }}
@@ -56,7 +76,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           submodules: recursive
@@ -66,7 +86,7 @@ jobs:
         shell: bash
         run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
       - name: Cache dist
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: cargo-dist-cache
           path: ~/.cargo/bin/dist
@@ -81,8 +101,8 @@ jobs:
           echo "dist ran successfully"
           cat plan-dist-manifest.json
           echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
-      - name: "Upload dist-manifest.json"
-        uses: actions/upload-artifact@v7
+      - name: 'Upload dist-manifest.json'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: artifacts-plan-dist-manifest
           path: plan-dist-manifest.json
@@ -116,7 +136,7 @@ jobs:
       - name: enable windows longpaths
         run: |
           git config --global core.longpaths true
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           submodules: recursive
@@ -127,11 +147,15 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      # rust-toolchain.toml selects "stable", which rustup does not update on
+      # its own. Runner images can ship a stable older than rust-version.
+      - name: Update the stable Rust toolchain
+        run: rustup update stable --no-self-update
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest
       - name: Fetch local artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           pattern: artifacts-*
           path: target/distrib/
@@ -157,8 +181,8 @@ jobs:
           echo "EOF" >> "$GITHUB_OUTPUT"
 
           cp dist-manifest.json "$BUILD_MANIFEST_NAME"
-      - name: "Upload artifacts"
-        uses: actions/upload-artifact@v7
+      - name: 'Upload artifacts'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: artifacts-build-local-${{ join(matrix.targets, '_') }}
           path: |
@@ -170,24 +194,24 @@ jobs:
     needs:
       - plan
       - build-local-artifacts
-    runs-on: "ubuntu-22.04"
+    runs-on: 'ubuntu-22.04'
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       BUILD_MANIFEST_NAME: target/distrib/global-dist-manifest.json
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           submodules: recursive
       - name: Install cached dist
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: cargo-dist-cache
           path: ~/.cargo/bin/
       - run: chmod +x ~/.cargo/bin/dist
       # Get all the local artifacts for the global tasks to use (for e.g. checksums)
       - name: Fetch local artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           pattern: artifacts-*
           path: target/distrib/
@@ -204,8 +228,8 @@ jobs:
           echo "EOF" >> "$GITHUB_OUTPUT"
 
           cp dist-manifest.json "$BUILD_MANIFEST_NAME"
-      - name: "Upload artifacts"
-        uses: actions/upload-artifact@v7
+      - name: 'Upload artifacts'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: artifacts-build-global
           path: |
@@ -221,23 +245,23 @@ jobs:
     if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.publishing == 'true' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    runs-on: "ubuntu-22.04"
+    runs-on: 'ubuntu-22.04'
     outputs:
       val: ${{ steps.host.outputs.manifest }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           submodules: recursive
       - name: Install cached dist
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: cargo-dist-cache
           path: ~/.cargo/bin/
       - run: chmod +x ~/.cargo/bin/dist
       # Fetch artifacts from scratch-storage
       - name: Fetch artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           pattern: artifacts-*
           path: target/distrib/
@@ -250,84 +274,311 @@ jobs:
           echo "artifacts uploaded and released successfully"
           cat dist-manifest.json
           echo "manifest=$(jq -c "." dist-manifest.json)" >> "$GITHUB_OUTPUT"
-      - name: "Upload dist-manifest.json"
-        uses: actions/upload-artifact@v7
+      - name: 'Upload dist-manifest.json'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           # Overwrite the previous copy
           name: artifacts-dist-manifest
           path: dist-manifest.json
 
-  publish-homebrew-formula:
-    needs:
-      - plan
-      - host
-    runs-on: "ubuntu-22.04"
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      PLAN: ${{ needs.plan.outputs.val }}
-      GITHUB_USER: "axo bot"
-      GITHUB_EMAIL: "admin+bot@axo.dev"
-    if: ${{ !fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases }}
+  # Every package carries the version of the tag.
+  versions:
+    needs: plan
+    if: ${{ needs.plan.outputs.publishing == 'true' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          persist-credentials: true
-          repository: "racetozero/homebrew-tap"
-          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
-      # So we have access to the formula
-      - name: Fetch homebrew formulae
-        uses: actions/download-artifact@v8
-        with:
-          pattern: artifacts-*
-          path: Formula/
-          merge-multiple: true
-      # This is extra complex because you can make your Formula name not match your app name
-      # so we need to find releases with a *.rb file, and publish with that filename.
-      - name: Commit formula files
+          persist-credentials: false
+      - id: check
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          git config --global user.name "${GITHUB_USER}"
-          git config --global user.email "${GITHUB_EMAIL}"
-
-          for release in $(echo "$PLAN" | jq --compact-output '.releases[] | select([.artifacts[] | endswith(".rb")] | any)'); do
-            filename=$(echo "$release" | jq '.artifacts[] | select(endswith(".rb"))' --raw-output)
-            name=$(echo "$filename" | sed "s/\.rb$//")
-            version=$(echo "$release" | jq .app_version --raw-output)
-
-            export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
-            brew update
-            # We avoid reformatting user-provided data such as the app description and homepage.
-            brew style --except-cops FormulaAudit/Homepage,FormulaAudit/Desc,FormulaAuditStrict --fix "Formula/${filename}" || true
-
-            git add "Formula/${filename}"
-            git commit -m "${name} ${version}"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          node=$(jq -r .version crates/ibkit-node/package.json)
+          py=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/ibkit-py/Cargo.toml | head -1)
+          chart=$(sed -n 's/^version: //p' charts/ibkit-gateway/Chart.yaml)
+          app=$(sed -n 's/^appVersion: "\(.*\)"/\1/p' charts/ibkit-gateway/Chart.yaml)
+          for other in "$node" "$py" "$chart" "$app"; do
+            if [ "$other" != "$version" ]; then
+              echo "::error::Versions differ: Cargo.toml $version, package.json $node, ibkit-py $py, Chart.yaml $chart/$app. Set them all to one version."
+              exit 1
+            fi
           done
-          git push
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag $TAG does not match the version $version. Tag v$version instead."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # Create a GitHub Release while uploading all files to it
-  announce:
-    needs:
-      - plan
-      - host
-      - publish-homebrew-formula
-    # use "always() && ..." to allow us to wait for all publish jobs while
-    # still allowing individual publish jobs to skip themselves (for prereleases).
-    # "host" however must run to completion, no skipping allowed!
-    if: ${{ always() && needs.host.result == 'success' && (needs.publish-homebrew-formula.result == 'skipped' || needs.publish-homebrew-formula.result == 'success') }}
-    runs-on: "ubuntu-22.04"
+  # One wheel per platform: the extension uses the abi3 (CPython 3.11+) ABI.
+  build-python-sdk:
+    needs: versions
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, target: x86_64 }
+          - { runner: ubuntu-22.04-arm, target: aarch64 }
+          - { runner: macos-15, target: aarch64 }
+          - { runner: macos-15-intel, target: x86_64 }
+          - { runner: windows-2022, target: x64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/ibkit-py
+          target: ${{ matrix.target }}
+          manylinux: auto
+          args: --release --locked --out dist
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: python-sdk-${{ matrix.runner }}-${{ matrix.target }}
+          path: crates/ibkit-py/dist/*.whl
+          if-no-files-found: error
+
+  build-python-sdist:
+    needs: versions
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/ibkit-py
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: python-sdk-sdist
+          path: crates/ibkit-py/dist/*.tar.gz
+          if-no-files-found: error
+
+  # The npm package loads a native addon, so it ships one build per platform
+  # in native/<platform>-<arch>/ibkit.node. Ubuntu 22.04 has glibc 2.35, so
+  # the Linux addons load on older distributions too.
+  build-node-sdk:
+    needs: versions
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-22.04-arm, macos-15-intel, macos-15, windows-2022]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: crates/ibkit-node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+      - name: Build the addon
+        run: |
+          cargo build --release --locked
+          bun build.ts
+          platform=$(bun -p 'process.platform + "-" + process.arch')
+          mkdir -p "native/$platform"
+          cp ibkit.node "native/$platform/ibkit.node"
+      - name: Test the addon against the fake TWS server
+        run: bun install --frozen-lockfile && bun test test/client.test.ts
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: node-sdk-${{ matrix.runner }}
+          path: crates/ibkit-node/native/
+          if-no-files-found: error
+
+  publish-crates:
+    # Publish nothing until every package has built.
+    needs: [plan, host, versions, build-python-sdk, build-python-sdist, build-node-sdk]
+    if: ${{ needs.host.result == 'success' && needs.versions.result == 'success' && needs.build-python-sdk.result == 'success' && needs.build-python-sdist.result == 'success' && needs.build-node-sdk.result == 'success' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish the workspace crates in dependency order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          VERSION: ${{ needs.versions.outputs.version }}
+        run: |
+          set -euo pipefail
+          # A rerun after a partial release skips the crates that crates.io
+          # already has. crates.io answers 403 without a descriptive User-Agent.
+          publish=()
+          for crate in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.publish != []) | .name'); do
+            if curl -fsS -A "ibkit-release (https://github.com/racetozero/ibkit)" "https://crates.io/api/v1/crates/$crate/$VERSION" > /dev/null 2>&1; then
+              echo "$crate $VERSION already published"
+            else
+              publish+=(-p "$crate")
+            fi
+          done
+          if [ "${#publish[@]}" -gt 0 ]; then
+            cargo publish --locked "${publish[@]}"
+          fi
+
+  publish-pypi:
+    # Publish nothing until every package has built.
+    needs: [plan, host, versions, build-python-sdk, build-python-sdist, build-node-sdk]
+    if: ${{ needs.host.result == 'success' && needs.versions.result == 'success' && needs.build-python-sdk.result == 'success' && needs.build-python-sdist.result == 'success' && needs.build-node-sdk.result == 'success' }}
+    runs-on: ubuntu-22.04
+    environment: pypi
     permissions:
-      "attestations": "write"
-      "contents": "write"
-      "id-token": "write"
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: python-sdk-*
+          path: dist
+          merge-multiple: true
+      - name: Publish via the PyPI trusted publisher
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true
+
+  publish-npm:
+    # Publish nothing until every package has built.
+    needs: [plan, host, versions, build-python-sdk, build-python-sdist, build-node-sdk]
+    if: ${{ needs.host.result == 'success' && needs.versions.result == 'success' && needs.build-python-sdk.result == 'success' && needs.build-python-sdist.result == 'success' && needs.build-node-sdk.result == 'success' }}
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: crates/ibkit-node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: node-sdk-*
+          path: crates/ibkit-node/native
+          merge-multiple: true
+      - name: Build and publish @ibkit/node
+        env:
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.versions.outputs.version }}
+        run: |
+          set -euo pipefail
+          for platform in darwin-arm64 darwin-x64 linux-x64 linux-arm64 win32-x64; do
+            if [ ! -s "native/$platform/ibkit.node" ]; then
+              echo "::error::native/$platform/ibkit.node is absent. Check the build-node-sdk job for $platform."
+              exit 1
+            fi
+          done
+          if curl -fsS "https://registry.npmjs.org/@ibkit%2fnode/$VERSION" > /dev/null; then
+            echo "@ibkit/node $VERSION already published"
+            exit 0
+          fi
+          bun install --frozen-lockfile
+          bun run build:ts
+          bun publish --access public
+
+  publish-image:
+    # Publish nothing until every package has built.
+    needs: [plan, host, versions, build-python-sdk, build-python-sdist, build-node-sdk]
+    if: ${{ needs.host.result == 'success' && needs.versions.result == 'success' && needs.build-python-sdk.result == 'success' && needs.build-python-sdist.result == 'success' && needs.build-node-sdk.result == 'success' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # A release image holds one known Gateway installer: set the repository
+      # variables GATEWAY_SHA256_AMD64 and GATEWAY_SHA256_ARM64 to the SHA-256
+      # of IBKR's stable standalone installers (`sha256sum
+      # ibgateway-stable-standalone-linux-*.sh`). A changed installer then
+      # fails the build instead of shipping silently.
+      - name: Gateway installer hashes are set
+        env:
+          AMD64: ${{ vars.GATEWAY_SHA256_AMD64 }}
+          ARM64: ${{ vars.GATEWAY_SHA256_ARM64 }}
+        run: |
+          if [ -z "$AMD64" ] || [ -z "$ARM64" ]; then
+            echo "::error::Set the repository variables GATEWAY_SHA256_AMD64 and GATEWAY_SHA256_ARM64 to the SHA-256 of IBKR's stable standalone Gateway installers, then run the release again."
+            exit 1
+          fi
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/ibkit-gateway
+          tags: |
+            type=semver,pattern={{version}},value=v${{ needs.versions.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ needs.versions.outputs.version }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            GATEWAY_CHANNEL=stable
+            GATEWAY_SHA256_AMD64=${{ vars.GATEWAY_SHA256_AMD64 }}
+            GATEWAY_SHA256_ARM64=${{ vars.GATEWAY_SHA256_ARM64 }}
+
+  publish-chart:
+    needs: [versions, publish-image]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@v4.3.0
+      - run: helm lint charts/ibkit-gateway
+      - run: helm package charts/ibkit-gateway --destination chart
+      - name: Push the chart to ghcr.io
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+          VERSION: ${{ needs.versions.outputs.version }}
+        run: |
+          echo "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          helm push "chart/ibkit-gateway-$VERSION.tgz" "oci://ghcr.io/$OWNER/charts"
+
+  # Announce only after every registry has accepted its package.
+  announce:
+    needs: [plan, host, publish-crates, publish-pypi, publish-npm, publish-image, publish-chart]
+    if: ${{ needs.host.result == 'success' && needs.publish-crates.result == 'success' && needs.publish-pypi.result == 'success' && needs.publish-npm.result == 'success' && needs.publish-image.result == 'success' && needs.publish-chart.result == 'success' }}
+    runs-on: 'ubuntu-22.04'
+    permissions:
+      'attestations': 'write'
+      'contents': 'write'
+      'id-token': 'write'
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           submodules: recursive
       # Create a GitHub Release while uploading all files to it
-      - name: "Download GitHub Artifacts"
-        uses: actions/download-artifact@v8
+      - name: 'Download GitHub Artifacts'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           pattern: artifacts-*
           path: artifacts
@@ -337,18 +588,48 @@ jobs:
           # Remove the granular manifests
           rm -f artifacts/*-dist-manifest.json
       - name: Attest
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: |
             artifacts/*
       - name: Create GitHub Release
         env:
           PRERELEASE_FLAG: "${{ fromJson(needs.host.outputs.val).announcement_is_prerelease && '--prerelease' || '' }}"
-          ANNOUNCEMENT_TITLE: "${{ fromJson(needs.host.outputs.val).announcement_title }}"
-          ANNOUNCEMENT_BODY: "${{ fromJson(needs.host.outputs.val).announcement_github_body }}"
-          RELEASE_COMMIT: "${{ github.sha }}"
+          ANNOUNCEMENT_TITLE: '${{ fromJson(needs.host.outputs.val).announcement_title }}'
+          ANNOUNCEMENT_BODY: '${{ fromJson(needs.host.outputs.val).announcement_github_body }}'
+          RELEASE_COMMIT: '${{ github.sha }}'
         run: |
           # Write and read notes from a file to avoid quoting breaking things
           echo "$ANNOUNCEMENT_BODY" > $RUNNER_TEMP/notes.txt
 
           gh release create "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
+
+  # ibkit override: the formula downloads release assets, so publish it after
+  # announce. The deploy key can write only to the tap repository.
+  publish-homebrew-formula:
+    needs: [plan, announce]
+    if: ${{ !fromJson(needs.plan.outputs.val).announcement_is_prerelease }}
+    runs-on: 'ubuntu-22.04'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: true
+          repository: 'racetozero/homebrew-tap'
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+      - name: Fetch homebrew formula
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: artifacts-build-global
+          path: ${{ runner.temp }}/global
+      - name: Commit formula
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          mkdir -p Formula
+          cp "$RUNNER_TEMP/global/ibkit.rb" Formula/ibkit.rb
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/ibkit.rb
+          git diff --cached --quiet && exit 0
+          git commit -m "ibkit $TAG"
+          git push

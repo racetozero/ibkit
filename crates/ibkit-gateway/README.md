@@ -93,28 +93,28 @@ The event log keeps 2000 entries, also across runs in one workspace. It follows 
 
 The TUI opens a new config with defaults or loads an existing one. It uses the same config keys and validator as the headless commands. Paths remain relative to the working directory. Invalid TOML is preserved and reported; it is not replaced with defaults.
 
-| Key | Action |
-| --- | --- |
-| Tab, `1`, `2` | Change view: Overview, Settings |
-| `?` | Show every key |
-| `r` / `x` | Start / stop Gateway |
-| `c` / `t` | Restart with a new login / soft restart |
-| `n` / `l` | Reconnect the account / export Gateway logs |
-| `s` | Validate and save settings |
-| q / Esc | Close the workspace; confirm discarding edits or stopping an active run |
-| Ctrl-C | Stop the owned run and close the workspace |
-| **Settings** | |
-| Up / Down (`k` / `j`) | Select a field |
-| Left / Right | Change section: Login, Gateway, API, Control, Recovery, Schedule |
-| Enter / Space | Edit a field or cycle a choice |
-| Enter / Esc while editing | Apply or cancel the edit |
-| Left / Right, Home / End, Ctrl-U while editing | Move the cursor or clear the value |
-| **Event log** | |
-| Up / Down (`k` / `j`), PgUp / PgDn, Home / End (`g` / `G`) | Select an event; End follows new events again |
-| Enter | Show the selected event in full |
-| `/` | Filter by text; Enter keeps the filter |
-| `e` | Show only warnings and errors |
-| Esc | Clear the filter |
+| Key                                                        | Action                                                                  |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Tab, `1`, `2`                                              | Change view: Overview, Settings                                         |
+| `?`                                                        | Show every key                                                          |
+| `r` / `x`                                                  | Start / stop Gateway                                                    |
+| `c` / `t`                                                  | Restart with a new login / soft restart                                 |
+| `n` / `l`                                                  | Reconnect the account / export Gateway logs                             |
+| `s`                                                        | Validate and save settings                                              |
+| q / Esc                                                    | Close the workspace; confirm discarding edits or stopping an active run |
+| Ctrl-C                                                     | Stop the owned run and close the workspace                              |
+| **Settings**                                               |                                                                         |
+| Up / Down (`k` / `j`)                                      | Select a field                                                          |
+| Left / Right                                               | Change section: Login, Gateway, API, Control, Recovery, Schedule        |
+| Enter / Space                                              | Edit a field or cycle a choice                                          |
+| Enter / Esc while editing                                  | Apply or cancel the edit                                                |
+| Left / Right, Home / End, Ctrl-U while editing             | Move the cursor or clear the value                                      |
+| **Event log**                                              |                                                                         |
+| Up / Down (`k` / `j`), PgUp / PgDn, Home / End (`g` / `G`) | Select an event; End follows new events again                           |
+| Enter                                                      | Show the selected event in full                                         |
+| `/`                                                        | Filter by text; Enter keeps the filter                                  |
+| `e`                                                        | Show only warnings and errors                                           |
+| Esc                                                        | Clear the filter                                                        |
 
 Letter shortcuts apply in the workspace. In a field editor, letters enter text; Enter applies the edit and Esc cancels it.
 
@@ -159,17 +159,17 @@ The controller follows restart children through session-tagged agent reports. It
 
 Set `control_listen` (for example `127.0.0.1:5800`) and a bearer token of at least 16 characters in `IBKIT_CONTROL_TOKEN` (or `control_token_file`) to serve a REST and WebSocket API from `run`:
 
-| Method and path | Token | Purpose |
-| --- | --- | --- |
-| `GET /v1/health`, `GET /v1/health/ready` | no | Liveness and readiness (200 or 503) |
-| `GET /v1/status` | yes | Controller status, agents, recovery phase |
-| `POST /v1/control` `{"control": "restart"}` | yes | `stop`, `restart`, `soft_restart`, `export_logs`, `reconnect_account`, `reconnect_data`, `reload`, `pause` |
-| `GET /v1/config`, `PATCH /v1/config`, `DELETE /v1/config` | yes | Effective settings; change keys (`null` removes an API value); remove all API values |
-| `PUT /v1/credentials` `{"username", "password"}` | yes | Save the login in private files in `state_dir/credentials` |
-| `PUT /v1/totp` `{"secret"}`, `DELETE /v1/totp` | yes | Save or remove the Mobile Authenticator secret |
-| `GET /v1/events` (WebSocket) | yes | Controller events as JSON text messages |
-| `GET /v1/metrics` | yes | Prometheus text metrics |
-| `GET /v1/openapi.json` | no | The OpenAPI 3.1 document of this API |
+| Method and path                                           | Token | Purpose                                                                                                    |
+| --------------------------------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------- |
+| `GET /v1/health`, `GET /v1/health/ready`                  | no    | Liveness and readiness (200 or 503)                                                                        |
+| `GET /v1/status`                                          | yes   | Controller status, agents, recovery phase                                                                  |
+| `POST /v1/control` `{"control": "restart"}`               | yes   | `stop`, `restart`, `soft_restart`, `export_logs`, `reconnect_account`, `reconnect_data`, `reload`, `pause` |
+| `GET /v1/config`, `PATCH /v1/config`, `DELETE /v1/config` | yes   | Effective settings; change keys (`null` removes an API value); remove all API values                       |
+| `PUT /v1/credentials` `{"username", "password"}`          | yes   | Save the login in private files in `state_dir/credentials`                                                 |
+| `PUT /v1/totp` `{"secret"}`, `DELETE /v1/totp`            | yes   | Save or remove the Mobile Authenticator secret                                                             |
+| `GET /v1/events` (WebSocket)                              | yes   | Controller events as JSON text messages                                                                    |
+| `GET /v1/metrics`                                         | yes   | Prometheus text metrics                                                                                    |
+| `GET /v1/openapi.json`                                    | no    | The OpenAPI 3.1 document of this API                                                                       |
 
 The API refuses `state_dir`, keys that a flag or variable sets, and keys that choose the programs that run, the credential sources, VNC or the API itself (403). Live trading, remote or writable API access, accepted incoming connections, bypassed precautions and `api_listen` need `control_api_full_access = true`, which only the file, flags and variables can set. Settings saved through the API take precedence over the file; the controller lists them at start, and `DELETE /v1/config` removes them. It has no TLS: keep it on loopback or a private network, or terminate TLS in a proxy in front of it. Clients: `ibkit-gateway-client` (Rust), `ibkit.gateway.GatewayClient` (Python), `@ibkit/node/gateway` (TypeScript; plain `fetch`, no native addon). The Python and TypeScript types (states, error codes, events as tagged unions, the settings) are generated from [`openapi.json`](openapi.json) by `scripts/gen_gateway_types.py` (`just openapi` runs both steps; CI fails when a file is stale). For other languages, generate a client from the same document (`ibkit gateway openapi` prints it).
 
@@ -189,13 +189,13 @@ Useful alert rules: `ibkit_gateway_recovery_phase{phase="blocked"} == 1` (needs 
 
 Set `alert_webhook_url` (or `IBKIT_ALERT_WEBHOOK_URL`) to receive a JSON POST when:
 
-| `alert` | When |
-| --- | --- |
-| `down` | A login or a running Gateway failed (once until Gateway is ready again) |
-| `recovered` | Gateway is logged in again after `down`, `halted` or `exhausted` |
-| `halted` | A fault that a new login cannot repair (wrong password, account tasks): correct it and send `restart` |
-| `exhausted` | The hourly `recovery_attempts` budget is used up; recovery continues when it permits |
-| `controller_failed` | The controller itself stopped with an error |
+| `alert`             | When                                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------------------- |
+| `down`              | A login or a running Gateway failed (once until Gateway is ready again)                               |
+| `recovered`         | Gateway is logged in again after `down`, `halted` or `exhausted`                                      |
+| `halted`            | A fault that a new login cannot repair (wrong password, account tasks): correct it and send `restart` |
+| `exhausted`         | The hourly `recovery_attempts` budget is used up; recovery continues when it permits                  |
+| `controller_failed` | The controller itself stopped with an error                                                           |
 
 The body is `{"alert", "text", "at", "session", "state", "reason", "message"}` (the `Alert` schema in the OpenAPI document). Slack and Mattermost incoming webhooks show `text`. A failed delivery is retried after 2, 10 and 30 seconds and never stops the controller. `GET /v1/config` shows the URL to token holders.
 
